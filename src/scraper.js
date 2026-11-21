@@ -1,0 +1,234 @@
+import * as cheerio from 'cheerio';
+
+const HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'nb-NO,nb;q=0.9',
+  'Accept-Encoding': 'gzip, deflate, br',
+  Connection: 'keep-alive',
+  'Upgrade-Insecure-Requests': '1',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const jitter = (ms) => Math.floor(Math.random() * ms);
+
+/** Случайная пауза 1.5–3.0 сек между запросами к карточкам. */
+export function randomCardDelay() {
+  return 1500 + Math.random() * 1500;
+}
+
+/**
+ * GET страницы с retry при 429/5xx: попытки 5 (минимум 4 повтора),
+ * backoff 2s -> 4s -> 8s -> 16s + jitter.
+ */
+export async function fetchPage(url, { retries = 4 } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { headers: HEADERS, redirect: 'follow' });
+      if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
+        if (attempt === retries) {
+          throw new Error(`HTTP ${res.status} после ${retries + 1} попыток: ${url}`);
+        }
+        await sleep(2000 * 2 ** attempt + jitter(500));
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status} для ${url}`);
+      return await res.text();
+    } catch (err) {
+      lastError = err;
+      if (attempt === retries) break;
+      await sleep(2000 * 2 ** attempt + jitter(500));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/** Извлечь finn-код из URL карточки. */
+export function extractFinnCode(href) {
+  if (!href) return null;
+  const itemMatch = href.match(/\/item\/(\d{6,})/);
+  if (itemMatch) return itemMatch[1];
+  const paramMatch = href.match(/finnkode=(\d+)/);
+  return paramMatch ? paramMatch[1] : null;
+}
+
+function parsePriceText(text) {
+  // «12 500 kr», «12500kr» или «12 500,-»
+  const m = String(text || '')
+    .replace(/[\s\u00a0]/g, '')
+    .match(/(\d+)(?:kr|,-)/i);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
+/**
+ * Парсинг страницы выдачи Finn.no (article.sf-search-ad).
+ * Возвращает [{ finn_code, title, price, url, location, published_at }].
+ */
+export function parseListingPage(html) {
+  const $ = cheerio.load(html);
+  const articles = [];
+
+  $('article').each((_, el) => {
+    const $el = $(el);
+
+    const $link = $el.find('a[href*="/item/"], a[href*="finnkode="]').first();
+    const href = $link.attr('href');
+    if (!href) return;
+    const url = href.startsWith('http') ? href : `https://www.finn.no${href}`;
+
+    const finnCode = extractFinnCode(href);
+    if (!finnCode) return;
+
+    const title =
+      $el.find('h1, h2, h3').first().text().trim() ||
+      $link.text().trim();
+    if (!title) return;
+
+    // Цена: span с font-bold («12 500 kr»), либо null («Gis bort», «Ønskes kjøpt»)
+    const articleText = $el.text();
+    let price = parsePriceText(articleText);
+    if (/\b(Gis bort|Ønskes kjøpt)\b/i.test(articleText) && !/kr/.test(articleText)) {
+      price = null;
+    }
+
+    // Гео и возраст: первый .s-text-subtle контейнер — «<sted> <tid>»
+    let location = '';
+    let published = null;
+    const $meta = $el.find('div.s-text-subtle').first();
+    const spans = $meta.find('span').toArray().map((s) => $(s).text().trim()).filter(Boolean);
+    if (spans.length > 0) location = spans[0];
+    if (spans.length > 1) published = spans[1];
+
+    articles.push({
+      finn_code: finnCode,
+      title: title.replace(/\s+/g, ' ').trim(),
+      price,
+      url,
+      location,
+      published_at: published,
+    });
+  });
+
+  // Дедупликация внутри страницы
+  const seen = new Set();
+  return articles.filter((a) => {
+    if (seen.has(a.finn_code)) return false;
+    seen.add(a.finn_code);
+    return true;
+  });
+}
+
+/** JSON-LD из карточки — надёжный источник title/price/description на Finn. */
+function parseJsonLd($) {
+  let data = null;
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (data) return;
+    try {
+      const parsed = JSON.parse($(el).html() || '');
+      const node = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (node && (node['@type'] === 'Product' || node.name || node.offers)) data = node;
+    } catch {
+      /* ignore malformed block */
+    }
+  });
+  return data;
+}
+
+function ogMeta($, prop) {
+  return $(`meta[property="og:${prop}"]`).attr('content') || null;
+}
+
+/** Нормализация описания: <p> и <br> -> переносы строк, схлопывание лишних пробелов. */
+function blockText($, $el) {
+  const html = $el.html() || '';
+  const withBreaks = html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, '');
+  return cheerio
+    .load('<div>' + withBreaks + '</div>')('div')
+    .text()
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Парсинг полной карточки. Возвращает
+ * { title, price, description, location, published_at, updated_at,
+ *   shipping_info, badges, status, is_auction, finn_code }
+ */
+export function parseAdPage(html, url) {
+  const $ = cheerio.load(html);
+  const jsonLd = parseJsonLd($);
+
+  const title =
+    ($('[data-testid="object-title"]').first().text().trim() || $('h1').first().text().trim() ||
+      (jsonLd?.name ? String(jsonLd.name).trim() : '') || ogMeta($, 'title') || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  // Цена: JSON-LD -> текст страницы
+  let price = null;
+  const offer = jsonLd?.offers;
+  if (offer) {
+    const raw = Array.isArray(offer) ? offer[0] : offer;
+    if (raw?.price) price = Number.parseInt(String(raw.price).replace(/\D/g, ''), 10) || null;
+  }
+  if (price === null) {
+    const m = $('body').text().match(/([\d\s\u00a0]{2,12})\s*(?:kr\b|,-)/);
+    if (m) price = Number.parseInt(m[1].replace(/\D/g, ''), 10) || null;
+  }
+
+  // Полное описание: секция description (не урезана), fallback — JSON-LD
+  let description = '';
+  const $desc = $('[data-testid="description"]');
+  if ($desc.length > 0) {
+    // убрать UI-элементы: кнопку «Vis hele beskrivelsen» и sr-only подсказки
+    const $clean = cheerio.load($.html($desc))('[data-testid="description"]');
+    $clean.find('[data-testid="toggle-description"], .sr-only, script, style').remove();
+    description = blockText($, $clean);
+  }
+  if (!description && jsonLd?.description) description = String(jsonLd.description).trim();
+
+  // Бейджи и доставка
+  const bodyText = $('body').text();
+  const knownBadges = ['Fiks ferdig', 'Gratis frakt', 'Kan sendes', 'Kan hentes', 'Solgt', 'Reservert'];
+  const badges = knownBadges.filter((b) => bodyText.includes(b));
+  let shipping_info = null;
+  if (badges.includes('Gratis frakt')) shipping_info = 'Gratis frakt';
+  else if (badges.includes('Kan sendes')) shipping_info = 'Kan sendes';
+
+  // Локация и служебный блок «Sist endret … FINN-kode …»
+  const location =
+    $('[data-testid="object-address"]').first().text().trim().replace(/\s+/g, ' ').trim() ||
+    $('[data-testid="map-link"]').first().text().trim() ||
+    '';
+
+  let updated_at = null;
+  let finn_code = extractFinnCode(url);
+  const infoText = $('[data-testid="object-info"]').first().text();
+  const updMatch = infoText.match(/Sist endret:\s*([\d.]+)\s*kl\.\s*([\d:]+)/);
+  if (updMatch) updated_at = `${updMatch[1]} ${updMatch[2]}`;
+  const codeMatch = infoText.match(/FINN-kode:\s*(\d+)/);
+  if (codeMatch) finn_code = codeMatch[1];
+
+  const published_at = $('time').first().attr('datetime') || updated_at;
+
+  return {
+    finn_code,
+    title,
+    price,
+    description,
+    location,
+    published_at,
+    updated_at,
+    shipping_info,
+    badges,
+    status: /Solgt/i.test(title) ? 'Solgt' : 'Til salgs',
+    is_auction: url.includes('auksjonen.no'),
+  };
+}
