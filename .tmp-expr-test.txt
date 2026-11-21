@@ -1,8 +1,1 @@
-      - name: Commit updated seen.json
-        if: always() # коммитим даже если прогон упал — seen.json обновляется всегда
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: 'chore: update data/seen.json [skip ci]'
-          file_pattern: 'data/seen.json'
-          commit_user_name: 'github-actions[bot]'
-          commit_user_email: '41898282+github-actions[bot]@users.noreply.github.com'
+name: finn-radar\n\non:\n  schedule:\n    - cron: '*/15 * * * *'\n  workflow_dispatch:\n\npermissions:\n  contents: write\n\nconcurrency:\n  group: finn-radar\n  cancel-in-progress: true\n\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n      - name: Install dependencies\n        run: npm ci\n      - name: Run Finn PC Radar\n        env:\n          GMAIL_USER: ${{ secrets.GMAIL_USER }}\n          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}\n          TARGET_EMAIL: ${{ secrets.TARGET_EMAIL }}\n          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.93.3215.44' }}\n          FINN_MAX_PRICE: ${{ vars.FINN_MAX_PRICE || '21000' }}\n          PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '500' }}\n          MIN_PRICE: ${{ vars.MIN_PRICE || '4500' }}\n          MAX_SEEN_AGE_DAYS: ${{ vars.MAX_SEEN_AGE_DAYS || '60' }}\n          DRY_RUN: 'false'\n        run: node src/index.js\n      - name: Commit updated seen.json\n        if: always()\n        uses: stefanzweifel/git-auto-commit-action@v5\n        with:\n          commit_message: 'chore: update data/seen.json [skip ci]'\n          file_pattern: 'data/seen.json'\n          commit_user_name: 'github-actions[bot]'\n          commit_user_email: '41898282+github-actions[bot]@users.noreply.github.com'\n
