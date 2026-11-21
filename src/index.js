@@ -1,7 +1,7 @@
 import { config, listingUrl, adUrl, validateMailConfig } from './config.js';
 import { loadState, saveState, classify, register, prune } from './state.js';
 import { fetchPage, parseListingPage, parseAdPage, randomCardDelay } from './scraper.js';
-import { prefilter } from './prefilter.js';
+import { prefilter, postfilter } from './prefilter.js';
 import { sendBatch, buildEmail } from './mailer.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -80,14 +80,27 @@ async function runPipeline() {
   }
   log(`Этап 3: пре-фильтр пропустил ${prePassed.length}, отброшено по причинам: ${JSON.stringify(preCounters)}`);
 
-  // --- Этап 4: карточки + письмо ---
+  // --- Этап 4: карточки + пост-фильтр + письмо ---
   const candidates = [];
+  const postCounters = {};
   for (const lot of prePassed) {
     try {
       await sleep(randomCardDelay());
       const html = await fetchPage(lot.url);
       const ad = parseAdPage(html, lot.url);
       const finalPrice = ad.price ?? lot.price;
+
+      // регистрируем ВСЕ скачанные карточки — в том числе отсеянные пост-фильтром,
+      // чтобы они не попадали в отчёт повторно при следующих прогонах
+      register(state, lot.finn_code, finalPrice, nowIso);
+
+      const post = postfilter(ad, lot, config);
+      if (!post.pass) {
+        postCounters[post.reason] = (postCounters[post.reason] || 0) + 1;
+        log(`  карточка ${lot.finn_code}: отсеяна пост-фильтром (${post.reason})`);
+        continue;
+      }
+
       candidates.push({
         ...lot,
         price: finalPrice,
@@ -97,11 +110,13 @@ async function runPipeline() {
         shipping_info: ad.shipping_info,
         ad,
       });
-      register(state, lot.finn_code, finalPrice, nowIso);
       log(`  карточка ${lot.finn_code}: OK (${ad.title.slice(0, 60)}…)`);
     } catch (err) {
       log(`  карточка ${lot.finn_code}: ОШИБКА — ${err.message} (пропускаем)`);
     }
+  }
+  if (Object.keys(postCounters).length > 0) {
+    log(`Пост-фильтр отброшено: ${JSON.stringify(postCounters)}`);
   }
 
   saveState(state);
