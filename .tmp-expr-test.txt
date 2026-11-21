@@ -1,3 +1,42 @@
-env:
-  GMAIL_USER: ${{ secrets.GMAIL_USER }}
-  GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+name: finn-radar
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: finn-radar
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Finn PC Radar
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TARGET_EMAIL: ${{ secrets.TARGET_EMAIL }}
+          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.93.3215.44' }}
+          FINN_MAX_PRICE: ${{ vars.FINN_MAX_PRICE || '21000' }}
+          PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '500' }}
+          MIN_PRICE: ${{ vars.MIN_PRICE || '4500' }}
+          MAX_SEEN_AGE_DAYS: ${{ vars.MAX_SEEN_AGE_DAYS || '60' }}
+          DRY_RUN: 'false'
+        run: node src/index.js
