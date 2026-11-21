@@ -1,0 +1,19 @@
+{
+  "name": "finn-pc-radar",
+  "version": "1.0.0",
+  "description": "Finn.no Torget radar for Stasjonær PC listings — Gmail bridge",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dry": "node src/index.js --dry-run"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "dotenv": "^16.4.5",
+    "nodemailer": "^6.9.13"
+  }
+}
