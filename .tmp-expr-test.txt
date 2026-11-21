@@ -1,1 +1,2 @@
-expr: ${{ secrets.TEST }}
+line1: ${{ vars.FINN_MAX_PRICE || '21000' }}
+line2: cron: '*/15 * * * *'
