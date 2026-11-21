@@ -21,13 +21,20 @@ export function randomCardDelay() {
 
 /**
  * GET страницы с retry при 429/5xx: попытки 5 (минимум 4 повтора),
- * backoff 2s -> 4s -> 8s -> 16s + jitter.
+ * backoff 2s -> 4s -> 8s -> 16s + jitter. Таймаут на запрос 30 с.
  */
-export async function fetchPage(url, { retries = 4 } = {}) {
+export async function fetchPage(url, { retries = 4, timeoutMs = 30000 } = {}) {
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const res = await fetch(url, { headers: HEADERS, redirect: 'follow' });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res;
+      try {
+        res = await fetch(url, { headers: HEADERS, redirect: 'follow', signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         if (attempt === retries) {
           throw new Error(`HTTP ${res.status} после ${retries + 1} попыток: ${url}`);
@@ -194,13 +201,36 @@ export function parseAdPage(html, url) {
   }
   if (!description && jsonLd?.description) description = String(jsonLd.description).trim();
 
-  // Бейджи и доставка
-  const bodyText = $('body').text();
-  const knownBadges = ['Fiks ferdig', 'Gratis frakt', 'Kan sendes', 'Kan hentes', 'Solgt', 'Reservert'];
-  const badges = knownBadges.filter((b) => bodyText.includes(b));
+  // Бейджи и доставка.
+  // ВАЖНО: искать только внутри основной колонки карточки. Рекомендации
+  // (article.ad-card-surface) содержат чужие «Gratis frakt»/«Fiks ferdig» —
+  // они давали ложный shipping_info. Описание тоже исключаем: упоминание
+  // доставки в тексте объявления обрабатывается отдельным правилом ниже.
+  const $main = cheerio.load($.html());
+  // рекомендации: на карточке это article > div.ad-card-surface (класс на div, не на article!)
+  $main('.ad-card-surface').closest('article').remove();
+  // на всякий случай — всё, что осталось от рекомендательных карточек
+  $main('.ad-card-surface, .ad-card-link, .ad-card-action-hit-area').remove();
+  $main('[data-testid="description"]').remove();
+  const badgeTexts = $main('w-badge, span')
+    .toArray()
+    .map((el) => $main(el).text().trim());
+  const hasBadge = (name) => badgeTexts.includes(name);
+  const badges = ['Fiks ferdig', 'Gratis frakt', 'Kan sendes', 'Kan hentes'].filter(hasBadge);
+
+  // Приоритет: явный бейдж бесплатной доставки > бейдж Fiks ferdig >
+  // признаки «только самовывоз» в описании. «Gratis frakt» НИКОГДА
+  // без явного бейджа в основной колонке.
   let shipping_info = null;
-  if (badges.includes('Gratis frakt')) shipping_info = 'Gratis frakt';
-  else if (badges.includes('Kan sendes')) shipping_info = 'Kan sendes';
+  if (hasBadge('Gratis frakt')) {
+    shipping_info = 'Gratis frakt';
+  } else if (hasBadge('Fiks ferdig')) {
+    shipping_info = 'Fiks ferdig (+frakt)';
+  } else if (hasBadge('Kan sendes')) {
+    shipping_info = 'Kan sendes (frakt по тарифу)';
+  } else if (/sendes\s+ikke|sender\s+ikke|må\s+hentes|kun\s+henting/i.test(description)) {
+    shipping_info = 'Kun henting (из описания)';
+  }
 
   // Локация и служебный блок «Sist endret … FINN-kode …»
   const location =
