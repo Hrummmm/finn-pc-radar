@@ -262,3 +262,46 @@ export function parseAdPage(html, url) {
     is_auction: url.includes('auksjonen.no'),
   };
 }
+
+/**
+ * Проверка статуса объявления по URL (для data/active_deals.json).
+ * Возвращает { active, reason: 'ACTIVE'|'SOLD'|'RESERVED'|'DELETED',
+ *              price, shipping_info, title, description }.
+ * HTTP 404/410 → DELETED без retry; статус читается со страницы:
+ * Solgt → SOLD, Reservert → RESERVED, Inaktiv/Slettet → DELETED.
+ * Переиспользует HEADERS / таймаут / retry-логику fetchPage.
+ */
+export async function checkAdStatus(url) {
+  let html;
+  try {
+    html = await fetchPage(url);
+  } catch (err) {
+    if (/HTTP\s+(404|410)\b/.test(err.message)) {
+      return { active: false, reason: 'DELETED', price: null, shipping_info: null, title: '', description: '' };
+    }
+    throw err;
+  }
+
+  const ad = parseAdPage(html, url);
+  const $ = cheerio.load(html);
+  // Исключаем описание и рекомендательные карточки: слова «solgt» в тексте
+  // объявления (напр. «fordi jeg solgte skjermkortet») не должны давать ложный SOLD.
+  $('.ad-card-surface').closest('article').remove();
+  $('.ad-card-surface, .ad-card-link, .ad-card-action-hit-area').remove();
+  $('[data-testid="description"]').remove();
+  const pageText = $('body').text();
+
+  let reason = 'ACTIVE';
+  if (/\bsolgt\b/i.test(pageText)) reason = 'SOLD';
+  else if (/\breservert\b/i.test(pageText)) reason = 'RESERVED';
+  else if (/\b(inaktiv|slettet)\b/i.test(pageText)) reason = 'DELETED';
+
+  return {
+    active: reason === 'ACTIVE',
+    reason,
+    price: ad.price,
+    shipping_info: ad.shipping_info,
+    title: ad.title,
+    description: ad.description,
+  };
+}
