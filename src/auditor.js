@@ -9,7 +9,7 @@ const GEMINI_URL = (model) =>
  * 404 на generateContent (модель недоступна, напр. «no longer available») →
  * без backoff-ретраев сразу пробуем следующую модель.
  */
-const MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+const MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 
 function modelChain() {
   return [...new Set([config.geminiModel, ...MODEL_FALLBACKS].filter(Boolean))];
