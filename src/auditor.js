@@ -4,6 +4,17 @@ import { computeTotal, computeHaggle } from './pricing.js';
 const GEMINI_URL = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
+/**
+ * Fallback-цепочка моделей: сначала config.geminiModel, затем по очереди ниже.
+ * 404 на generateContent (модель недоступна, напр. «no longer available») →
+ * без backoff-ретраев сразу пробуем следующую модель.
+ */
+const MODEL_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+
+function modelChain() {
+  return [...new Set([config.geminiModel, ...MODEL_FALLBACKS].filter(Boolean))];
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -104,9 +115,13 @@ function mockAudit(candidates) {
   return deals;
 }
 
-/** Один запрос к Gemini: retry 2s→4s→8s при 429/5xx, таймаут 45 с. */
-async function callGemini(batch) {
-  const url = `${GEMINI_URL(config.geminiModel)}?key=${encodeURIComponent(config.geminiApiKey)}`;
+/**
+ * Один запрос к конкретной модели: retry 2s→4s→8s при 429/5xx, таймаут 45 с.
+ * 404 НЕ ретраится — выбрасывается сразу с err.status === 404,
+ * вызывающий код переходит к следующей модели цепочки.
+ */
+async function callGeminiModel(model, batch) {
+  const url = `${GEMINI_URL(model)}?key=${encodeURIComponent(config.geminiApiKey)}`;
   const body = {
     systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
     contents: [{ parts: [{ text: JSON.stringify(batch) }] }],
@@ -123,6 +138,11 @@ async function callGemini(batch) {
         body: JSON.stringify(body),
         signal: controller.signal,
       });
+      if (res.status === 404) {
+        const err = new Error(`Gemini HTTP 404 (модель ${model} недоступна): ${(await res.text()).slice(0, 200)}`);
+        err.status = 404;
+        throw err;
+      }
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         lastErr = new Error(`Gemini HTTP ${res.status}`);
         await sleep(2000 * 2 ** attempt); // 2s -> 4s -> 8s
@@ -137,6 +157,7 @@ async function callGemini(batch) {
       return parsed;
     } catch (err) {
       lastErr = err;
+      if (err.status === 404) throw err; // не ретраим: переходим к следующей модели
       if (attempt < 2 && !/HTTP 4\d\d/.test(err.message)) await sleep(2000 * 2 ** attempt);
       else break;
     } finally {
@@ -144,6 +165,25 @@ async function callGemini(batch) {
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+/** Запрос с fallback-цепочкой моделей: 404 → следующая модель без backoff. */
+async function callGemini(batch, log) {
+  const chain = modelChain();
+  for (const model of chain) {
+    try {
+      const rows = await callGeminiModel(model, batch);
+      if (model !== chain[0]) log(`Gemini: fallback на модель ${model} сработал.`);
+      return rows;
+    } catch (err) {
+      if (err.status === 404) {
+        log(`Gemini: модель ${model} недоступна (404) — пробуем следующую.`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error(`Gemini: все модели цепочки недоступны: ${chain.join(' → ')}`);
 }
 
 /**
@@ -179,7 +219,7 @@ export async function auditCandidates(candidates, log = console.log) {
     }));
     let rows;
     try {
-      rows = await callGemini(batch);
+      rows = await callGemini(batch, log);
     } catch (err) {
       log(`Gemini: батч ${i / 5 + 1} провален — ${err.message} (пропускаем батч)`);
       continue;
