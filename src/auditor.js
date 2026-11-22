@@ -231,7 +231,7 @@ function truncateDescription(desc) {
  * Нет ключа → лог и пустой массив (не падать). AUDITOR_MOCK=1 → детерминированный фейк.
  * Батчи до 3 лотов, пауза 2 с между запросами.
  */
-export async function auditCandidates(candidates, log = console.log) {
+export async function auditCandidates(candidates, log = console.log, { deadline } = {}) {
   if (candidates.length === 0) return [];
   const byCode = new Map(candidates.map((c) => [String(c.finn_code), c]));
   if (config.auditorMock) {
@@ -252,6 +252,11 @@ export async function auditCandidates(candidates, log = console.log) {
   const deals = [];
   const failedCodes = [];
   for (let i = 0; i < candidates.length; i += 3) {
+    if (deadline && Date.now() > deadline) {
+      log(`аудит: тайм-бюджет исчерпан — оставшиеся ${candidates.length - i} лотов возвращаем в очередь переаудита`);
+      failedCodes.push(...candidates.slice(i).map((c) => String(c.finn_code)));
+      break;
+    }
     const batchCandidates = candidates.slice(i, i + 3);
     const batch = batchCandidates.map((c) => ({
       finn_code: c.finn_code,
