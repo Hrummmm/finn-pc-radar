@@ -9,6 +9,17 @@ export const config = {
   gmailUser: process.env.GMAIL_USER || '',
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || '',
   targetEmail: process.env.TARGET_EMAIL || '',
+  // Почта отправляется ТОЛЬКО при ENABLE_EMAIL === 'true' (в Actions не задано → тихо)
+  enableEmail: process.env.ENABLE_EMAIL === 'true',
+
+  // Gemini-аудитор (src/auditor.js)
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  auditorMock: process.env.AUDITOR_MOCK === '1',
+
+  // Discord (src/discord.js) — без webhook модули молча пропускаются
+  discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
+  discordUserId: process.env.DISCORD_USER_ID || '',
 
   // Дефолт — точный код категории «Stasjonær PC» (Elektronikk og hvitevarer -> Data).
   // Старый код 0.67 = корень Torget, он НЕ фильтрует по PC — не используй его.
