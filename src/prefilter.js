@@ -7,12 +7,12 @@
 const APPLE = /\bimac\b|\bmac\s?mini\b|\bmac\s?studio\b|\bmac\s?pro\b|\bmacbook\b|\bapple\b/i;
 // Офисные линейки / серверы / рабстанции / мини-ПК
 const OFFICE =
-  /elitedesk|prodesk|thinkcentre|thinkstation|optiplex|precision|\bhp\s?z[2468]\b|workstation|arbeidsstasjon|mini[\s-]?pc|intel\s?nuc|xeon|quadro/i;
+  /elitedesk|prodesk|thinkcentre|thinkstation|optiplex|precision|\bhp\s?z[2468]\b|workstation|arbeidsstasjon|mini[\s-]?pc|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|amiga|alt-i-ett|xeon|quadro/i;
 // Дешёвые OEM-серии — отсев только при цене > 11000
 const CHEAP_OEM = /victus|acer\s?nitro|acer\s?aspire|greencom/i;
-// Слабые/устаревшие GPU — отсев при ЛЮБОЙ цене
+// Слабые/устаревшие GPU — отсев при ЛЮБОЙ цене (заголовок в prefilter, описание в postfilter)
 const WEAK_GPU =
-  /gtx\s?10\d\d|gtx\s?16\d\d|rtx\s?20\d\d|rtx\s?3050|rtx\s?5050|rx\s?580\b|rx\s?570\b|rx\s?6600|rx\s?7600|uhd\s?graphics/i;
+  /gtx\s?7\d\d|gtx\s?9\d\d|gtx\s?10\d\d|gtx\s?16\d\d|rtx\s?20\d\d|rtx\s?3050|rtx\s?5050|rx\s?570\b|rx\s?580\b|rx\s?5700\b|rx\s?6600|rx\s?7600|radeon\s?780m|\b780m\b|uhd\s?graphics/i;
 
 export function prefilter(lot, cfg) {
   const title = (lot.title || '').toLowerCase();
@@ -84,17 +84,26 @@ export function postfilter(ad, lot, cfg) {
     return { pass: false, reason: 'DESC_OEM_OVER_11000' };
   }
 
-  // Слабые GPU дороже 9000. Исключение: 4060 ti / 5060 ti с 16gb в тексте.
+  // Слабые GPU дороже 9000. Исключение: 4060 ti / 5060 ti с 16 GB.
+  // Для Ti-моделей 16 GB засчитывается ТОЛЬКО если «16 gb» встречается в пределах
+  // 25 символов ПОСЛЕ упоминания модели GPU; «8 gb» в тех же ±25 символах — реджект
+  // (иначе 8GB-карточки проскакивали из-за «16GB DDR5» в другом месте описания).
   if (price !== null && price > 9000) {
-    const plainWeak =
-      /rtx\s?5050|rtx\s?3050|gtx\s?10\d\d|gtx\s?16\d\d|rtx\s?20\d\d|rx\s?6600|rx\s?7600|uhd\s?graphics/i;
-    if (plainWeak.test(text)) return { pass: false, reason: 'DESC_WEAK_GPU' };
+    if (WEAK_GPU.test(text)) return { pass: false, reason: 'DESC_WEAK_GPU' };
 
-    const m4060 = /rtx\s?(4060|5060)\s*(ti)?/i.exec(text);
-    if (m4060) {
-      const isTi16gb = Boolean(m4060[2]) && /16\s?gb/.test(text);
-      if (!isTi16gb) return { pass: false, reason: 'DESC_WEAK_GPU' };
+    const gpuRe = /(?:rtx\s*)?(?:4060|5060)\s*ti\b/gi;
+    let m;
+    let has16GbModel = false;
+    while ((m = gpuRe.exec(text)) !== null) {
+      const winStart = Math.max(0, m.index - 25);
+      const near = text.slice(winStart, m.index + 25);
+      if (/8\s*gb/.test(near)) return { pass: false, reason: 'DESC_WEAK_GPU' };
+      const after = text.slice(m.index, m.index + 25);
+      if (/16\s*gb/.test(after)) has16GbModel = true;
     }
+    // Есть упоминание 4060/5060 (с ti), но без подтверждённых 16 GB рядом с моделью
+    const anyTi = /(?:rtx\s*)?(?:4060|5060)\s*ti\b/i.test(text);
+    if (anyTi && !has16GbModel) return { pass: false, reason: 'DESC_WEAK_GPU' };
   }
 
   return { pass: true, reason: 'PASS' };
