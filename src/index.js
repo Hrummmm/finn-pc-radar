@@ -3,6 +3,9 @@ import { loadState, saveState, classify, register, prune } from './state.js';
 import { fetchPage, parseListingPage, parseAdPage, randomCardDelay } from './scraper.js';
 import { prefilter, postfilter } from './prefilter.js';
 import { sendBatch, buildEmail } from './mailer.js';
+import { auditCandidates } from './auditor.js';
+import { postDiscord, buildDealPayload } from './discord.js';
+import { refreshActiveDeals, appendDeals, commitActiveDeals } from './active_deals.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -22,7 +25,105 @@ async function runTestCode(code) {
   console.log(JSON.stringify(ad, null, 2));
 }
 
+/**
+ * Режим --test-code + --dry-run: полный офлайн-прогон пайплайна
+ * (пре-фильтр → пост-фильтр → аудитор → Discord/active_deals) по одной карточке.
+ * Ничего никуда не отправляется — только печать payload'ов.
+ */
+async function runTestCodePipeline(code) {
+  if (!code || !/^\d{6,}$/.test(code)) {
+    throw new Error(`--test-code требует финн-код из 6+ цифр, получено: ${JSON.stringify(code)}`);
+  }
+  const url = adUrl(code);
+  log(`DRY-RUN прогон по карточке: ${url}`);
+  const html = await fetchPage(url);
+  const ad = parseAdPage(html, url);
+  const lot = {
+    finn_code: code,
+    title: ad.title,
+    price: ad.price,
+    url,
+    location: ad.location,
+    published_at: ad.published_at,
+  };
+
+  const pre = prefilter(lot, config);
+  log(`пре-фильтр: ${JSON.stringify(pre)}`);
+  if (!pre.pass) return;
+  const post = postfilter(ad, lot, config);
+  log(`пост-фильтр: ${JSON.stringify(post)}`);
+  if (!post.pass) return;
+
+  const candidates = [{ ...lot, shipping_info: ad.shipping_info, ad }];
+  const deals = await auditCandidates(candidates, log);
+  await publishDeals(deals);
+}
+
+/** Этапы 5–6: аудированные сделки → Discord → active_deals (или печать в dry-run). */
+async function publishDeals(deals) {
+  if (!deals || deals.length === 0) {
+    log('0 сделок после аудита — в Discord ничего не отправляется.');
+    return;
+  }
+  if (config.dryRun) {
+    for (const deal of deals) {
+      console.log(`\n----- DISCORD PAYLOAD ${deal.finn_code} (dry-run) -----`);
+      console.log(JSON.stringify(buildDealPayload(deal), null, 2));
+      console.log(`----- АКТИВНАЯ СДЕЛКА ${deal.finn_code} (dry-run) -----`);
+      console.log(
+        JSON.stringify(
+          {
+            finn_code: deal.finn_code,
+            url: deal.url,
+            discord_message_id: null,
+            price_nok: deal.price_nok,
+            segment: deal.segment,
+            verdict: deal.verdict,
+            specs_line: deal.specs_line,
+            haggle_nok: deal.haggle_nok,
+            summary: deal.summary,
+            message_no: deal.message_no,
+            message_ru: deal.message_ru,
+            published_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+      );
+    }
+    // в dry-run запись сохраняем локально (для проверки), но ничего не отправляем
+    appendDeals(deals, null, { dryRun: true });
+    log('DRY_RUN: сообщения Discord не отправлены, git-коммит пропущен.');
+    return;
+  }
+  const messageIds = new Map();
+  for (const deal of deals) {
+    try {
+      const id = await postDiscord(deal);
+      messageIds.set(String(deal.finn_code), id);
+      log(`Discord: опубликован ${deal.finn_code} (message_id=${id ?? 'n/a'})`);
+    } catch (err) {
+      log(`Discord: ошибка публикации ${deal.finn_code} — ${err.message}`);
+    }
+  }
+  // храним только реально опубликованные (с message_id)
+  const published = deals.filter((d) => messageIds.get(String(d.finn_code)));
+  if (published.length > 0) {
+    const appended = appendDeals(published, messageIds);
+    if (appended) await commitActiveDeals({ log });
+  }
+}
+
 async function runPipeline() {
+  // --- Этап 0: refresh активных сделок (проданные/резерв → удалить, скидка → PRICE_DROP) ---
+  try {
+    const dealsChanged = await refreshActiveDeals({ dryRun: config.dryRun, log });
+    if (dealsChanged && !config.dryRun) await commitActiveDeals({ log });
+  } catch (err) {
+    log(`Этап 0 (active_deals): ОШИБКА — ${err.message} (продолжаем прогон)`);
+  }
+
   const state = loadState();
   const nowIso = new Date().toISOString();
   const removed = prune(state, config.maxSeenAgeDays);
@@ -123,10 +224,20 @@ async function runPipeline() {
   log(`Состояние сохранено: ${Object.keys(state.items).length} записей в data/seen.json`);
 
   if (candidates.length === 0) {
-    log('0 кандидатов — письмо не отправляется.');
+    log('0 кандидатов — в Discord ничего не отправляется.');
     return;
   }
 
+  // --- Этап 5–6: аудит (Gemini) → Discord → active_deals ---
+  const deals = await auditCandidates(candidates, log);
+  log(`Этап 5: аудит пропустил ${deals.length} из ${candidates.length} кандидатов.`);
+  await publishDeals(deals);
+
+  // --- Этап 7: почта (ТОЛЬКО при ENABLE_EMAIL === 'true') ---
+  if (!config.enableEmail) {
+    log('ENABLE_EMAIL !== true — почта не отправляется.');
+    return;
+  }
   if (config.dryRun) {
     const { subject, text } = buildEmail(candidates);
     log(`DRY_RUN: письмо не отправлено. Subject: ${subject}`);
@@ -135,7 +246,6 @@ async function runPipeline() {
     console.log('\n----- КОНЕЦ ПИСЬМА -----');
     return;
   }
-
   const missing = validateMailConfig();
   if (missing.length > 0) {
     log(
@@ -144,7 +254,6 @@ async function runPipeline() {
     );
     return;
   }
-
   const subject = await sendBatch(candidates);
   log(`Письмо отправлено: ${subject}`);
 }
@@ -154,7 +263,8 @@ async function main() {
   const testIdx = args.indexOf('--test-code');
   try {
     if (testIdx !== -1) {
-      await runTestCode(args[testIdx + 1]);
+      if (config.dryRun) await runTestCodePipeline(args[testIdx + 1]);
+      else await runTestCode(args[testIdx + 1]);
     } else {
       await runPipeline();
     }
