@@ -223,14 +223,36 @@ async function runPipeline() {
   saveState(state);
   log(`Состояние сохранено: ${Object.keys(state.items).length} записей в data/seen.json`);
 
+  // --- Этап 5: почта (ДО аудита: не зависит от Gemini и уходит даже если аудит сгорит по тайм-бюджету) ---
+  if (!config.enableEmail) {
+    log('ENABLE_EMAIL !== true — почта не отправляется.');
+  } else if (candidates.length === 0) {
+    log('0 кандидатов — письмо не отправляется.');
+  } else if (config.dryRun) {
+    const { subject, text } = buildEmail(candidates);
+    log(`DRY_RUN: письмо не отправлено. Subject: ${subject}`);
+    console.log('\n----- ПИСЬМО (dry-run) -----\n');
+    console.log(text);
+    console.log('\n----- КОНЕЦ ПИСЬМА -----');
+  } else {
+    const missing = validateMailConfig();
+    if (missing.length > 0) {
+      log(`Почта не настроена (отсутствуют: ${missing.join(', ')}) — отправка пропущена.`);
+    } else {
+      const subject = await sendBatch(candidates);
+      log(`Письмо отправлено: ${subject}`);
+    }
+  }
+
   if (candidates.length === 0) {
     log('0 кандидатов — в Discord ничего не отправляется.');
     return;
   }
 
-  // --- Этап 5–6: аудит (Gemini) → Discord → active_deals ---
-  const { deals, failedCodes } = await auditCandidates(candidates, log);
-  log(`Этап 5: аудит пропустил ${deals.length} из ${candidates.length} кандидатов.`);
+  // --- Этап 6: аудит (Gemini) → Discord → active_deals; тайм-бюджет 5.5 мин ---
+  const auditDeadline = Date.now() + 5.5 * 60 * 1000;
+  const { deals, failedCodes } = await auditCandidates(candidates, log, { deadline: auditDeadline });
+  log(`Этап 6: аудит пропустил ${deals.length} из ${candidates.length} кандидатов.`);
   await publishDeals(deals);
 
   // лоты, чей батч упал по вине инфраструктуры Gemini (не по решению аудита),
@@ -248,30 +270,6 @@ async function runPipeline() {
       log(`аудит-очередь: ${requeued} лотов возвращены на переаудит (коды: ${failedCodes.join(', ')})`);
     }
   }
-
-  // --- Этап 7: почта (ТОЛЬКО при ENABLE_EMAIL === 'true') ---
-  if (!config.enableEmail) {
-    log('ENABLE_EMAIL !== true — почта не отправляется.');
-    return;
-  }
-  if (config.dryRun) {
-    const { subject, text } = buildEmail(candidates);
-    log(`DRY_RUN: письмо не отправлено. Subject: ${subject}`);
-    console.log('\n----- ПИСЬМО (dry-run) -----\n');
-    console.log(text);
-    console.log('\n----- КОНЕЦ ПИСЬМА -----');
-    return;
-  }
-  const missing = validateMailConfig();
-  if (missing.length > 0) {
-    log(
-      `Почта не настроена (отсутствуют: ${missing.join(', ')}) — отправка пропущена. ` +
-        'Парсинг и сохранение seen.json выполнены. Заполни .env или используй --dry-run.',
-    );
-    return;
-  }
-  const subject = await sendBatch(candidates);
-  log(`Письмо отправлено: ${subject}`);
 }
 
 async function main() {
