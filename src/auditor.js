@@ -116,11 +116,17 @@ function mockAudit(candidates) {
 }
 
 /**
- * Один запрос к конкретной модели: retry 2s→4s→8s при 429/5xx, таймаут 45 с.
+ * Один запрос к конкретной модели: 4 попытки, бэкофф 2→4→8→16 с при 429/5xx
+ * и при abort/таймауте (AbortError трактуем как retryable). Таймаут запроса 120 с
+ * (job limit в Actions 10 минут: 2–3 батча по ≤120 с + бэкофф влезают).
  * 404 НЕ ретраится — выбрасывается сразу с err.status === 404,
  * вызывающий код переходит к следующей модели цепочки.
  */
-async function callGeminiModel(model, batch) {
+const GEMINI_TIMEOUT_MS = 120000;
+const GEMINI_ATTEMPTS = 4;
+const backoff = (attempt) => 2000 * 2 ** (attempt - 1); // 2s -> 4s -> 8s -> 16s
+
+async function callGeminiModel(model, batch, log) {
   const url = `${GEMINI_URL(model)}?key=${encodeURIComponent(config.geminiApiKey)}`;
   const body = {
     systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
@@ -128,9 +134,9 @@ async function callGeminiModel(model, batch) {
     generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
   };
   let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 1; attempt <= GEMINI_ATTEMPTS; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -145,7 +151,9 @@ async function callGeminiModel(model, batch) {
       }
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
         lastErr = new Error(`Gemini HTTP ${res.status}`);
-        await sleep(2000 * 2 ** attempt); // 2s -> 4s -> 8s
+        if (res.status === 503) log(`Gemini перегружен (503), попытка ${attempt}/${GEMINI_ATTEMPTS}`);
+        if (attempt === GEMINI_ATTEMPTS) break;
+        await sleep(backoff(attempt));
         continue;
       }
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -156,10 +164,21 @@ async function callGeminiModel(model, batch) {
       if (!Array.isArray(parsed)) throw new Error('Gemini вернул не массив');
       return parsed;
     } catch (err) {
-      lastErr = err;
       if (err.status === 404) throw err; // не ретраим: переходим к следующей модели
-      if (attempt < 2 && !/HTTP 4\d\d/.test(err.message)) await sleep(2000 * 2 ** attempt);
-      else break;
+      const isAbort = err.name === 'AbortError' || /aborted|timeout/i.test(err.message);
+      if (isAbort) {
+        lastErr = err;
+        log(`таймаут ${GEMINI_TIMEOUT_MS / 1000} с, попытка ${attempt}/${GEMINI_ATTEMPTS}`);
+        if (attempt === GEMINI_ATTEMPTS) break;
+        await sleep(backoff(attempt));
+        continue;
+      }
+      lastErr = err;
+      if (attempt < GEMINI_ATTEMPTS && !/HTTP 4\d\d/.test(err.message)) {
+        await sleep(backoff(attempt));
+        continue;
+      }
+      break;
     } finally {
       clearTimeout(timer);
     }
@@ -172,7 +191,7 @@ async function callGemini(batch, log) {
   const chain = modelChain();
   for (const model of chain) {
     try {
-      const rows = await callGeminiModel(model, batch);
+      const rows = await callGeminiModel(model, batch, log);
       if (model !== chain[0]) log(`Gemini: fallback на модель ${model} сработал.`);
       return rows;
     } catch (err) {
@@ -186,10 +205,16 @@ async function callGemini(batch, log) {
   throw new Error(`Gemini: все модели цепочки недоступны: ${chain.join(' → ')}`);
 }
 
+/** Описание в prompt — не полное: до 3000 символов с пометкой при обрезке. */
+function truncateDescription(desc) {
+  const text = String(desc || '');
+  return text.length > 3000 ? `${text.slice(0, 3000)}\n[усечено]` : text;
+}
+
 /**
  * Аудит кандидатов. Возвращает массив прошедших сделок (схема — см. SYSTEM_INSTRUCTION).
  * Нет ключа → лог и пустой массив (не падать). AUDITOR_MOCK=1 → детерминированный фейк.
- * Батчи до 5 лотов, пауза 2 с между запросами.
+ * Батчи до 3 лотов, пауза 2 с между запросами.
  */
 export async function auditCandidates(candidates, log = console.log) {
   if (candidates.length === 0) return [];
@@ -207,13 +232,13 @@ export async function auditCandidates(candidates, log = console.log) {
     return [];
   }
   const deals = [];
-  for (let i = 0; i < candidates.length; i += 5) {
-    const batch = candidates.slice(i, i + 5).map((c) => ({
+  for (let i = 0; i < candidates.length; i += 3) {
+    const batch = candidates.slice(i, i + 3).map((c) => ({
       finn_code: c.finn_code,
       title: c.title,
       price: c.price,
       shipping_info: c.shipping_info ?? null,
-      description: (c.ad?.description || '').slice(0, 6000),
+      description: truncateDescription(c.ad?.description),
       published_at: c.published_at ?? null,
       url: c.url,
     }));
@@ -221,7 +246,7 @@ export async function auditCandidates(candidates, log = console.log) {
     try {
       rows = await callGemini(batch, log);
     } catch (err) {
-      log(`Gemini: батч ${i / 5 + 1} провален — ${err.message} (пропускаем батч)`);
+      log(`Gemini: батч ${Math.floor(i / 3) + 1} провален — ${err.message} (пропускаем батч)`);
       continue;
     }
     for (const row of rows) {
@@ -243,7 +268,7 @@ export async function auditCandidates(candidates, log = console.log) {
         message_ru: String(row.message_ru || ''),
       });
     }
-    if (i + 5 < candidates.length) await sleep(2000);
+    if (i + 3 < candidates.length) await sleep(2000);
   }
   return deals;
 }
