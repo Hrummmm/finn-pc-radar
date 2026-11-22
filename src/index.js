@@ -55,7 +55,7 @@ async function runTestCodePipeline(code) {
   if (!post.pass) return;
 
   const candidates = [{ ...lot, shipping_info: ad.shipping_info, ad }];
-  const deals = await auditCandidates(candidates, log);
+  const { deals } = await auditCandidates(candidates, log);
   await publishDeals(deals);
 }
 
@@ -229,9 +229,25 @@ async function runPipeline() {
   }
 
   // --- Этап 5–6: аудит (Gemini) → Discord → active_deals ---
-  const deals = await auditCandidates(candidates, log);
+  const { deals, failedCodes } = await auditCandidates(candidates, log);
   log(`Этап 5: аудит пропустил ${deals.length} из ${candidates.length} кандидатов.`);
   await publishDeals(deals);
+
+  // лоты, чей батч упал по вине инфраструктуры Gemini (не по решению аудита),
+  // возвращаем в очередь: снимаем регистрацию, следующий прогон переаудирует их как NEW
+  if (failedCodes.length > 0) {
+    let requeued = 0;
+    for (const code of failedCodes) {
+      if (state.items[code]) {
+        delete state.items[code];
+        requeued++;
+      }
+    }
+    if (requeued > 0) {
+      saveState(state);
+      log(`аудит-очередь: ${requeued} лотов возвращены на переаудит (коды: ${failedCodes.join(', ')})`);
+    }
+  }
 
   // --- Этап 7: почта (ТОЛЬКО при ENABLE_EMAIL === 'true') ---
   if (!config.enableEmail) {
