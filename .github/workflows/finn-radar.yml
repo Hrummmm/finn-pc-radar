@@ -37,7 +37,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_USER_ID: ${{ secrets.DISCORD_USER_ID }}
-          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.93.3215.44' }}
+          ENABLE_EMAIL: 'true'          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.93.3215.44' }}
           FINN_MAX_PRICE: ${{ vars.FINN_MAX_PRICE || '21000' }}
           PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '500' }}
           MIN_PRICE: ${{ vars.MIN_PRICE || '4500' }}
