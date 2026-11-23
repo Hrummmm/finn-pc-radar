@@ -1,7 +1,7 @@
 {
-  "name": "finn-pc-radar",
+  "name": "finn-chair-radar",
   "version": "1.0.0",
-  "description": "Finn.no Torget radar for Stasjonær PC listings — Gmail bridge",
+  "description": "Finn.no radar for ergonomic office chairs (Kontorstoler) — Gmail reports",
   "type": "module",
   "private": true,
   "engines": {

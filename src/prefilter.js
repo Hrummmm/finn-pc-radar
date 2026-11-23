@@ -1,19 +1,92 @@
 /**
- * Этап 3: жёсткий пре-фильтр по ЗАГОЛОВКУ (до загрузки карточки).
- * Чистая функция: возвращает { pass, reason }.
+ * Двухступенчатые жёсткие фильтры для эргономичных офисных кресел.
+ *
+ * Этап 3 (prefilter) — по данным ЛЕНТЫ: заголовок, цена, локация.
+ * Этап 4 (postfilter) — по ПОЛНОМУ ОПИСАНИЮ карточки + локации + доставке.
+ *
+ * Обе ступени — чистые функции { pass, reason, ... }.
  */
 
-// Apple-устройства — не интересуют
-const APPLE = /\bimac\b|\bmac\s?mini\b|\bmac\s?studio\b|\bmac\s?pro\b|\bmacbook\b|\bapple\b/i;
-// Офисные линейки / серверы / рабстанции / мини-ПК
-const OFFICE =
-  /elitedesk|prodesk|thinkcentre|thinkstation|optiplex|precision|\bhp\s?z[2468]\b|workstation|arbeidsstasjon|mini[\s-]?pc|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|amiga|alt-i-ett|xeon|quadro/i;
-// Дешёвые OEM-серии — отсев только при цене > 11000
-const CHEAP_OEM = /victus|acer\s?nitro|acer\s?aspire|greencom/i;
-// Слабые/устаревшие GPU — отсев при ЛЮБОЙ цене (заголовок в prefilter, описание в postfilter)
-const WEAK_GPU =
-  /gtx\s?7\d\d|gtx\s?9\d\d|gtx\s?10\d\d|gtx\s?16\d\d|rtx\s?20\d\d|rtx\s?3050|rtx\s?5050|rx\s?570\b|rx\s?580\b|rx\s?5700\b|rx\s?6600|rx\s?7600|radeon\s?780m|\b780m\b|uhd\s?graphics/i;
+// ---------------------------------------------------------------------------
+// WHITELIST брендов/моделей. Пропускаем ТОЛЬКО их.
+// tier: 'TOP_SCANDI' — топ-тир, 'BUDGET' — только при цене <= budgetMaxPrice.
+// ---------------------------------------------------------------------------
 
+export const BUDGET_MAX_PRICE = 2500;
+
+// [regex, brandLabel, tier]
+const WHITELIST = [
+  [/\bkinnarps\b/i, 'Kinnarps (6000/8000/9000/Plus/Capella)', 'TOP_SCANDI'],
+  [/\brh\s*logic\b|\brh\b|\bmereo\b|\bactiv\b/i, 'RH (Logic/Mereo/Activ)', 'TOP_SCANDI'],
+  [/\bh[åa]g\b|\bsofi\b|\bcreed\b|\bh0[45]\b|\bfutu\b|\btribute\b|\bcapisco\b/i, 'HÅG (Sofi/Creed/H04/H05/Futu/Tribute/Capisco)', 'TOP_SCANDI'],
+  [/\bsavo\b/i, 'Savo (S3/Soul/Spine/Invite/Ikon)', 'TOP_SCANDI'],
+  [/herman\s*miller|\baeron\b|\bmirra\b|\bembody\b|\bsayl\b/i, 'Herman Miller (Aeron/Mirra/Embody/Sayl)', 'TOP_SCANDI'],
+  [/\bsteelcase\b|steelcase\s+(leap|gesture|think|please)/i, 'Steelcase (Leap/Gesture/Think/Please)', 'TOP_SCANDI'],
+  [/malmstolen/i, 'Malmstolen', 'TOP_SCANDI'],
+  [/\bvitra\b|vitra\s+(id\s*trim|headline)/i, 'Vitra (ID Trim/Headline)', 'TOP_SCANDI'],
+  [/\bmartela\b/i, 'Martela (Logic/James)', 'TOP_SCANDI'],
+  [/kab\s*seating/i, 'KAB Seating', 'TOP_SCANDI'],
+  [/\bflokk\b/i, 'Flokk', 'TOP_SCANDI'],
+  [/giroflex/i, 'Giroflex', 'TOP_SCANDI'],
+  [/interstuhl/i, 'Interstuhl', 'TOP_SCANDI'],
+  [/\bsedus\b/i, 'Sedus', 'TOP_SCANDI'],
+  [/haworth/i, 'Haworth', 'TOP_SCANDI'],
+  [/humanscale/i, 'Humanscale', 'TOP_SCANDI'],
+  // Бюджетный тир — ТОЛЬКО если цена <= 2500 kr
+  [/järvfjället|jarvfjallet/i, 'IKEA Järvfjället', 'BUDGET'],
+  [/\bsihoo\b|sihoo\s+(m57|c300|doro)/i, 'Sihoo (M57/C300/Doro)', 'BUDGET'],
+  [/svive\s+nord\s+prestige/i, 'Svive Nord Prestige', 'BUDGET'],
+  [/matchspel/i, 'IKEA Matchspel', 'BUDGET'],
+  [/gruppspel/i, 'IKEA Gruppspel', 'BUDGET'],
+];
+
+// ---------------------------------------------------------------------------
+// АВТО-БАН (всегда реджект).
+// ---------------------------------------------------------------------------
+
+// Игровые/мусор. Svive баним, КРОМЕ «Svive Nord Prestige» (обрабатывается отдельно).
+const GAMING =
+  /gaming\s*stol|gamingstol|gaming[-\s]?chair|\bdxr?acer\b|\bak\s?racing\b|akracing|secret\s?lab|secretlab|arozzi|noble\s?chairs|noblechairs|\bl33t\b|\btrust\b|\bdacota\b|\bcepters?\b|mission\s?sg|renberget|millberget|flintan|skruvsta|hattefj[äa]ll|langfj[äa]ll|\bmarkus\b/i;
+// Не тот тип мебели
+const WRONG_TYPE =
+  /spisestol|barstol|barnestol|krakk|bes[øo]ksstol|konferansestol|m[øo]teromsstol|loungestol|lenestol|kontorpult|skrivebord/i;
+// Убитые / некомплект / непродажа
+const BROKEN =
+  /defekt|[øo]delag[td]|siger|gassylinder|repobjekt|reservedeler|[øo]nskes\s*kj[øo]pt|kj[øo]pes\b|utleie/i;
+// Критично: явно нет подлокотников/подголовника
+const NO_ARMRESTS = /uten\s+armlen|mangler\s+armlen|ikke\s+armlen/i;
+const NO_HEADREST = /uten\s+(nakke|hode)st[øo]tte|mangler\s+(nakke|hode)st[øo]tte/i;
+
+// Признаки отправки в описании
+const CAN_SEND = /kan\s+sendes|sender\s+gjerne|\bposten\b|\bfrakt\b/i;
+const PICKUP_ONLY = /m[åa]\s+hentes|kun\s+henting|sendes\s+ikke|hentes\s+i/i;
+
+// Локация пользователя: 8800 Sandnessjøen (Nordland/Helgeland)
+const LOCAL_WORDS = /sandnessj[øo]en|alstahaug|mosj[øo]en|mo\s+i\s+rana|bod[øo]|br[øo]nn[øo]ysund|nordland|helgeland/i;
+
+/** Извлечь почтовый индекс (4 цифры) из строки локации. */
+function extractPostcode(location) {
+  const m = String(location || '').match(/\b(\d{4})\b/);
+  return m ? Number.parseInt(m[1], 10) : null;
+}
+
+function isNordlandPostcode(pc) {
+  return pc !== null && pc >= 8000 && pc <= 8999;
+}
+
+/** Найти совпадение по whitelist. Возвращает { brand, tier } или null. */
+function matchWhitelist(text) {
+  for (const [re, brand, tier] of WHITELIST) {
+    if (re.test(text)) return { brand, tier };
+  }
+  return null;
+}
+
+/**
+ * Этап 3 — пре-фильтр по данным ленты (заголовок/цена).
+ * Whitelist здесь проверяется по заголовку; если бренд не в заголовке —
+ * лот уходит в карточку с флагом whitelistPending (бренд может быть в описании).
+ */
 export function prefilter(lot, cfg) {
   const title = (lot.title || '').toLowerCase();
   const price = lot.price;
@@ -21,90 +94,112 @@ export function prefilter(lot, cfg) {
   // --- Статус / тип объявления ---
   if (/\bsolgt\b/.test(title)) return { pass: false, reason: 'STATUS_SOLGT' };
   if (/\breservert\b/.test(title)) return { pass: false, reason: 'STATUS_RESERVERT' };
-  if (/ønskes kjøpt/.test(title)) return { pass: false, reason: 'STATUS_WANTED' };
+  if (/[øo]nskes\s*kj[øo]pt/.test(title)) return { pass: false, reason: 'STATUS_WANTED' };
   if (/\bbytte\b/.test(title)) return { pass: false, reason: 'EXCHANGE' };
+  if (/\butleie\b/.test(title)) return { pass: false, reason: 'RENTAL' };
 
-  // --- Продажа только компонентов без ПК ---
-  const partOnly =
-    /bare|kun/.test(title) &&
-    /graphics card|skjermkort|monitor|skjerm\b|kabinett|case/.test(title);
-  const noBare = /(graphics card|skjermkort|monitor|skjerm\b|kabinett|case)/.test(title) &&
-    !/(pc|datamaskin|stasjonær|gaming|stationær)/.test(title);
-  if (partOnly || noBare) return { pass: false, reason: 'PARTS_ONLY' };
-
-  // --- Apple ---
-  if (APPLE.test(title)) return { pass: false, reason: 'APPLE' };
-
-  // --- Офисные/серверные линейки, рабстанции, мини-ПК ---
-  if (OFFICE.test(title)) return { pass: false, reason: 'OFFICE_PC' };
-
-  // --- Дешёвые OEM-серии при цене > 11000 ---
-  if (price !== null && price > 11000 && CHEAP_OEM.test(title)) {
-    return { pass: false, reason: 'CHEAP_OEM' };
+  // --- Ценовые рамки («Gis bort», цена null/0, НЕ исключаем) ---
+  if (price !== null && price > cfg.priceHardMax) {
+    return { pass: false, reason: 'PRICE_ABOVE_MAX' };
   }
 
-  // --- Слабые/устаревшие GPU при любой цене ---
-  if (WEAK_GPU.test(title)) return { pass: false, reason: 'WEAK_GPU' };
-
-  // --- Классические OEM-коробки: пропускаем ТОЛЬКО если цена <= 11000 ---
-  const oem =
-    /hp omen|hp pavilion|msi mag infinite|acer predator|lenovo legion|lenovo loq|\bdell\b|alienware/i;
-  if (oem.test(title) && price !== null && price > 11000) {
-    return { pass: false, reason: 'OEM_OVER_11000' };
+  // --- Svive: баним всё, кроме «Nord Prestige» ---
+  if (/\bsvive\b/i.test(title) && !/nord\s+prestige/i.test(title)) {
+    return { pass: false, reason: 'GAMING_SVIVE' };
   }
 
-  // --- Ценовые рамки ---
-  if (price === null) return { pass: false, reason: 'NO_PRICE' };
-  if (price < cfg.minPrice) return { pass: false, reason: 'PRICE_BELOW_MIN' };
-  if (price > cfg.priceHardMax) return { pass: false, reason: 'PRICE_ABOVE_MAX' };
+  // --- Жёсткие авто-баны по заголовку ---
+  if (GAMING.test(title)) return { pass: false, reason: 'GAMING_CHAIR' };
+  if (WRONG_TYPE.test(title)) return { pass: false, reason: 'WRONG_TYPE' };
+  if (BROKEN.test(title)) return { pass: false, reason: 'BROKEN_OR_PARTS' };
 
-  return { pass: true, reason: 'PASS' };
+  // --- Whitelist по заголовку ---
+  const hit = matchWhitelist(title);
+  if (hit) {
+    if (hit.tier === 'BUDGET' && price !== null && price > BUDGET_MAX_PRICE) {
+      return { pass: false, reason: 'BUDGET_TIER_OVER_2500' };
+    }
+    return { pass: true, reason: 'PASS', brandMatch: hit.brand, tier: hit.tier };
+  }
+
+  // Бренда в заголовке нет — решаем по полному описанию (этап 4)
+  return { pass: true, reason: 'PASS', brandMatch: null, tier: null, whitelistPending: true };
 }
 
 /**
- * Пост-фильтр по ПОЛНОМУ ОПИСАНИЮ карточки (после скачивания, до отчёта).
- * ad — результат parseAdPage (description уже включает fallback на JSON-LD),
- * lot — лот из ленты. Возвращает { pass, reason }.
- * Отсеянные лоты вызывающий код ВСЁ РАВНО регистрирует в seen.json.
+ * Этап 4 — пост-фильтр по полному описанию карточки.
+ * ad — результат parseAdPage, lot — лот из ленты.
+ * Возвращает { pass, reason, brandMatch, tier, headrest, armrests, shippingLabel, isLocal }.
  */
 export function postfilter(ad, lot, cfg) {
-  const text = `${ad.description || ''}\n${ad.title || ''}`.toLowerCase();
-  if (!text.trim()) return { pass: true, reason: 'PASS' }; // нет текста — нечего фильтровать
+  const text = `${ad.title || ''}\n${ad.description || ''}`.toLowerCase();
   const price = ad.price ?? lot.price ?? null;
+  const location = `${ad.location || ''} ${lot.location || ''}`;
 
-  // Apple / офисные линейки / Xeon / Quadro в описании
-  if (APPLE.test(text) || OFFICE.test(text)) {
-    return { pass: false, reason: 'DESC_APPLE_OFFICE' };
+  // --- Статус / непродажа в полном тексте ---
+  if (/\bsolgt\b/.test(text)) return { pass: false, reason: 'STATUS_SOLGT' };
+  if (/[øo]nskes\s*kj[øo]pt|\bkj[øo]pes\b/.test(text)) return { pass: false, reason: 'STATUS_WANTED' };
+  if (/\butleie\b/.test(text)) return { pass: false, reason: 'RENTAL' };
+
+  // --- Svive-исключение (защита от «Svive Nord Prestige») ---
+  if (/\bsvive\b/i.test(text) && !/nord\s+prestige/i.test(text)) {
+    return { pass: false, reason: 'GAMING_SVIVE' };
   }
 
-  // OEM-модели дороже 11000
-  const oemStrict =
-    /hp\s?omen|hp\s?pavilion|hp\s?victus|lenovo\s?legion|lenovo\s?loq|acer\s?predator|acer\s?nitro|msi\s?mag\s?infinite|alienware/i;
-  if (price !== null && price > 11000 && oemStrict.test(text)) {
-    return { pass: false, reason: 'DESC_OEM_OVER_11000' };
+  // --- Жёсткие авто-баны ---
+  if (GAMING.test(text)) return { pass: false, reason: 'GAMING_CHAIR' };
+  if (WRONG_TYPE.test(text)) return { pass: false, reason: 'WRONG_TYPE' };
+  if (BROKEN.test(text)) return { pass: false, reason: 'BROKEN_OR_PARTS' };
+
+  // --- Критично: явное отсутствие подлокотников/подголовника ---
+  if (NO_ARMRESTS.test(text)) return { pass: false, reason: 'NO_ARMRESTS' };
+  if (NO_HEADREST.test(text)) return { pass: false, reason: 'NO_HEADREST' };
+
+  // --- WHITELIST: пропускаем ТОЛЬКО бренды/модели из списка ---
+  const hit = matchWhitelist(text);
+  if (!hit) return { pass: false, reason: 'NO_WHITELIST_MATCH' };
+  if (hit.tier === 'BUDGET' && price !== null && price > BUDGET_MAX_PRICE) {
+    return { pass: false, reason: 'BUDGET_TIER_OVER_2500' };
   }
 
-  // Слабые GPU дороже 9000. Исключение: 4060 ti / 5060 ti с 16 GB.
-  // Для Ti-моделей 16 GB засчитывается ТОЛЬКО если «16 gb» встречается в пределах
-  // 25 символов ПОСЛЕ упоминания модели GPU; «8 gb» в тех же ±25 символах — реджект
-  // (иначе 8GB-карточки проскакивали из-за «16GB DDR5» в другом месте описания).
-  if (price !== null && price > 9000) {
-    if (WEAK_GPU.test(text)) return { pass: false, reason: 'DESC_WEAK_GPU' };
+  // --- Доставка и география (пользователь в 8800 Sandnessjøen, Nordland) ---
+  const shippingText = `${ad.shipping_info || ''}\n${ad.description || ''}`;
+  const hasFiksFerdig = /fiks\s+ferdig/i.test(shippingText);
+  const canSend = hasFiksFerdig || CAN_SEND.test(ad.description || '');
+  const pc = extractPostcode(location) ?? extractPostcode(ad.description || '');
+  const isLocal = isNordlandPostcode(pc) || LOCAL_WORDS.test(location);
 
-    const gpuRe = /(?:rtx\s*)?(?:4060|5060)\s*ti\b/gi;
-    let m;
-    let has16GbModel = false;
-    while ((m = gpuRe.exec(text)) !== null) {
-      const winStart = Math.max(0, m.index - 25);
-      const near = text.slice(winStart, m.index + 25);
-      if (/8\s*gb/.test(near)) return { pass: false, reason: 'DESC_WEAK_GPU' };
-      const after = text.slice(m.index, m.index + 25);
-      if (/16\s*gb/.test(after)) has16GbModel = true;
+  // ПРОПУСК, если: Fiks ferdig / «kan sendes» ИЛИ локация в Nordland
+  let shippingLabel;
+  if (hasFiksFerdig) shippingLabel = 'Fiks ferdig (+frakt)';
+  else if (canSend) shippingLabel = 'Kan sendes';
+  else if (isLocal) shippingLabel = 'Lokalt Nordland';
+  else shippingLabel = 'n/a';
+
+  if (!canSend && !isLocal) {
+    // РЕДЖЕКТ только при явном «только самовывоз» вне Нордланда
+    if (PICKUP_ONLY.test(ad.description || '')) {
+      return { pass: false, reason: 'PICKUP_ONLY_FAR_AWAY' };
     }
-    // Есть упоминание 4060/5060 (с ti), но без подтверждённых 16 GB рядом с моделью
-    const anyTi = /(?:rtx\s*)?(?:4060|5060)\s*ti\b/i.test(text);
-    if (anyTi && !has16GbModel) return { pass: false, reason: 'DESC_WEAK_GPU' };
+    // Ни доставки, ни локальности, и локация явно вне 8000–8999 — реджект
+    if (pc !== null && !isNordlandPostcode(pc)) {
+      return { pass: false, reason: 'FAR_AWAY_NO_SHIPPING' };
+    }
+    // Локация неизвестна/не распарсилась — пропускаем с пометкой n/a
   }
 
-  return { pass: true, reason: 'PASS' };
+  // --- Флаги для письма ---
+  const headrest = /nakkest[øo]tte|hodest[øo]tte|headrest|nakkepute/i.test(text) ? 'YES' : 'CHECK_PHOTO';
+  const armrests = /armlener|armlene|armrest/i.test(text) ? 'YES' : 'CHECK_PHOTO';
+
+  return {
+    pass: true,
+    reason: 'PASS',
+    brandMatch: hit.brand,
+    tier: hit.tier === 'BUDGET' ? 'BUDGET_OK' : 'TOP_SCANDI',
+    headrest,
+    armrests,
+    shippingLabel,
+    isLocal,
+  };
 }

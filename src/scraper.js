@@ -101,6 +101,13 @@ export function parseListingPage(html) {
       price = null;
     }
 
+    // Тип объявления: «Ønskes kjøpt» (покупают) — потом режется фильтром, «Gis bort» — ок
+    const ad_type = /ønskes\s*kjøpt/i.test(articleText)
+      ? 'wanted'
+      : /gis\s*bort/i.test(articleText)
+        ? 'free'
+        : 'sale';
+
     // Гео и возраст: первый .s-text-subtle контейнер — «<sted> <tid>»
     let location = '';
     let published = null;
@@ -116,6 +123,7 @@ export function parseListingPage(html) {
       url,
       location,
       published_at: published,
+      ad_type,
     });
   });
 

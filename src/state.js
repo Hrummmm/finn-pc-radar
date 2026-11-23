@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const STATE_PATH = path.resolve(process.cwd(), 'data', 'seen.json');
+// Состояние дедупликации кресел. Старый data/seen.json (по ПК) сознательно
+// НЕ используем и НЕ трогаем — он лежит в репо как исторический артефакт.
+const STATE_PATH = path.resolve(process.cwd(), 'data', 'seen_chairs.json');
 
 function emptyState() {
   return { version: 1, items: {} };
@@ -24,14 +26,14 @@ export function loadState() {
         const ok =
           rec &&
           typeof rec === 'object' &&
-          Number.isFinite(rec.price) &&
+          (rec.price === null || Number.isFinite(rec.price)) &&
           typeof rec.firstSeen === 'string' &&
           typeof rec.lastSeen === 'string';
         if (ok) items[code] = rec;
         else dropped += 1;
       }
       if (dropped > 0) {
-        console.warn(`seen.json: отброшено ${dropped} битых записей (некорректная структура)`);
+        console.warn(`seen_chairs.json: отброшено ${dropped} битых записей (некорректная структура)`);
       }
       return { version: 1, items };
     }
@@ -41,9 +43,9 @@ export function loadState() {
     const backup = `${STATE_PATH}.corrupt-${Date.now()}`;
     try {
       fs.renameSync(STATE_PATH, backup);
-      console.warn(`seen.json битый (${err.message}) — сохранён бэкап ${backup}, стартуем с чистого состояния`);
+      console.warn(`seen_chairs.json битый (${err.message}) — сохранён бэкап ${backup}, стартуем с чистого состояния`);
     } catch {
-      console.warn(`seen.json битый (${err.message}) — не удалось сделать бэкап, стартуем с чистого состояния`);
+      console.warn(`seen_chairs.json битый (${err.message}) — не удалось сделать бэкап, стартуем с чистого состояния`);
     }
     return emptyState();
   }
