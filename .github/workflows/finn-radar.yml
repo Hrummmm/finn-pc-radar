@@ -1,4 +1,4 @@
-name: finn-radar
+name: finn-chair-radar
 
 on:
   schedule:
@@ -10,7 +10,7 @@ permissions:
 
 # Не даём запускам наслаиваться: новый прогон отменяет ещё не завершившийся
 concurrency:
-  group: finn-radar
+  group: finn-chair-radar
   cancel-in-progress: true
 
 jobs:
@@ -29,28 +29,26 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Finn PC Radar
+      - name: Run Finn Chair Radar
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TARGET_EMAIL: ${{ secrets.TARGET_EMAIL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          DISCORD_USER_ID: ${{ secrets.DISCORD_USER_ID }}
           ENABLE_EMAIL: 'true'
-          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.93.3215.44' }}
-          FINN_MAX_PRICE: ${{ vars.FINN_MAX_PRICE || '21000' }}
-          PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '500' }}
-          MIN_PRICE: ${{ vars.MIN_PRICE || '4500' }}
+          FINN_CATEGORY_CODE: ${{ vars.FINN_CATEGORY_CODE || '2.78.5196.215' }}
+          FINN_MAX_PRICE: ${{ vars.FINN_MAX_PRICE || '5000' }}
+          PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '200' }}
           MAX_SEEN_AGE_DAYS: ${{ vars.MAX_SEEN_AGE_DAYS || '60' }}
+          LISTING_PAGES: ${{ vars.LISTING_PAGES || '3' }}
           DRY_RUN: 'false'
+        # Discord и Gemini/аудитор по умолчанию выключены и из env не передаются.
         run: node src/index.js
 
-      - name: Commit updated seen.json
-        if: always() # коммитим даже если прогон упал — seen.json обновляется всегда
+      - name: Commit updated seen_chairs.json
+        if: always() # коммитим даже если прогон упал — состояние дедупликации обновляется всегда
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: 'chore: update data/seen.json [skip ci]'
-          file_pattern: 'data/seen.json'
+          commit_message: 'chore: update data/seen_chairs.json [skip ci]'
+          file_pattern: 'data/seen_chairs.json'
           commit_user_name: 'github-actions[bot]'
           commit_user_email: '41898282+github-actions[bot]@users.noreply.github.com'
