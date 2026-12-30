@@ -9,6 +9,10 @@ on:
         description: 'Парсинг без письма и изменения состояния'
         type: boolean
         default: false
+      test_email:
+        description: 'Только тестовое письмо на TARGET_EMAIL (проверка SMTP)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,6 +36,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Run Finn Chair Radar
+        if: inputs.test_email != true
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -44,6 +49,13 @@ jobs:
           LISTING_PAGES: ${{ vars.LISTING_PAGES || '3' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
         run: node src/index.js
+      - name: Test email (SMTP check)
+        if: inputs.test_email == true
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TARGET_EMAIL: ${{ secrets.TARGET_EMAIL }}
+        run: node src/test-email.js
       - name: Commit updated seen_chairs.json
         if: always() && inputs.dry_run != true
         run: |
