@@ -1,25 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Состояние дедупликации кресел. Старый data/seen.json (по ПК) сознательно
-// НЕ используем и НЕ трогаем — он лежит в репо как исторический артефакт.
-const STATE_PATH = path.resolve(process.cwd(), 'data', 'seen_chairs.json');
+const CHAIR_STATE_PATH = path.resolve(process.cwd(), 'data', 'seen_chairs.json');
 
 function emptyState() {
   return { version: 1, items: {} };
 }
 
-export function loadState() {
-  let raw;
-  try {
-    raw = fs.readFileSync(STATE_PATH, 'utf8');
-  } catch {
-    return emptyState(); // файла нет — стартуем с чистого состояния
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && parsed.items && typeof parsed.items === 'object') {
-      // валидация записей: отбрасываем битые, чтобы не ломать classify/prune
+/**
+ * Создать хранилище состояния для конкретного радара. У каждого радара свой
+ * файл: исторические data/seen.json и data/seen_chairs.json не сбрасываются.
+ */
+export function createStateStore(statePath, label = path.basename(statePath)) {
+  function loadState({ dryRun = false } = {}) {
+    let raw;
+    try {
+      raw = fs.readFileSync(statePath, 'utf8');
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.warn(`${label}: не удалось прочитать (${err.message}), стартуем с пустым состоянием`);
+      return emptyState();
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.items || typeof parsed.items !== 'object' || Array.isArray(parsed.items)) {
+        throw new Error('неожиданная структура JSON');
+      }
       const items = {};
       let dropped = 0;
       for (const [code, rec] of Object.entries(parsed.items)) {
@@ -32,52 +37,57 @@ export function loadState() {
         if (ok) items[code] = rec;
         else dropped += 1;
       }
-      if (dropped > 0) {
-        console.warn(`seen_chairs.json: отброшено ${dropped} битых записей (некорректная структура)`);
-      }
+      if (dropped > 0) console.warn(`${label}: отброшено ${dropped} битых записей (некорректная структура)`);
       return { version: 1, items };
+    } catch (err) {
+      // Dry-run строго read-only: даже битый файл не переименовываем.
+      if (dryRun) {
+        console.warn(`${label} битый (${err.message}) — DRY_RUN: файл не изменён, используем пустое состояние в памяти`);
+        return emptyState();
+      }
+      const backup = `${statePath}.corrupt-${Date.now()}`;
+      try {
+        fs.renameSync(statePath, backup);
+        console.warn(`${label} битый (${err.message}) — сохранён бэкап ${backup}, стартуем с чистого состояния`);
+      } catch {
+        console.warn(`${label} битый (${err.message}) — не удалось сделать бэкап, стартуем с чистого состояния`);
+      }
+      return emptyState();
     }
-    throw new Error('неожиданная структура JSON');
-  } catch (err) {
-    // битый файл — бэкап и пересоздание, а не крах прогона
-    const backup = `${STATE_PATH}.corrupt-${Date.now()}`;
-    try {
-      fs.renameSync(STATE_PATH, backup);
-      console.warn(`seen_chairs.json битый (${err.message}) — сохранён бэкап ${backup}, стартуем с чистого состояния`);
-    } catch {
-      console.warn(`seen_chairs.json битый (${err.message}) — не удалось сделать бэкап, стартуем с чистого состояния`);
-    }
-    return emptyState();
   }
+
+  function saveState(state) {
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const tmp = `${statePath}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, statePath);
+    } finally {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    }
+  }
+
+  return { loadState, saveState, statePath };
 }
 
-export function saveState(state) {
-  fs.mkdirSync(path.dirname(STATE_PATH), { recursive: true });
-  const tmp = STATE_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, STATE_PATH);
-}
+const chairStore = createStateStore(CHAIR_STATE_PATH, 'seen_chairs.json');
+export const loadState = chairStore.loadState;
+export const saveState = chairStore.saveState;
 
 export function isKnown(state, finnCode) {
   return Object.prototype.hasOwnProperty.call(state.items, finnCode);
 }
 
-/**
- * Решение по дедупликации:
- *   UNKNOWN — новый лот;
- *   SKIP_SAME_PRICE — известен, цена не упала на порог;
- *   PRICE_DROP — известен, цена упала >= threshold.
- */
+/** UNKNOWN → NEW; известный лот → PRICE_DROP только при скидке >= threshold. */
 export function classify(state, finnCode, price, threshold) {
   const existing = state.items[finnCode];
   if (!existing) return { verdict: 'UNKNOWN', previousPrice: null };
-  if (existing.price - price >= threshold) {
+  if (Number.isFinite(existing.price) && Number.isFinite(price) && existing.price - price >= threshold) {
     return { verdict: 'PRICE_DROP', previousPrice: existing.price };
   }
   return { verdict: 'SKIP_SAME_PRICE', previousPrice: existing.price };
 }
 
-/** Зарегистрировать новый лот или обновить lastSeen/цену. */
 export function register(state, finnCode, price, nowIso) {
   const existing = state.items[finnCode];
   if (existing) {
@@ -88,7 +98,6 @@ export function register(state, finnCode, price, nowIso) {
   }
 }
 
-/** Удалить записи, у которых lastSeen старше maxAgeDays. Возвращает число удалённых. */
 export function prune(state, maxAgeDays, now = new Date()) {
   const cutoff = now.getTime() - maxAgeDays * 24 * 60 * 60 * 1000;
   let removed = 0;

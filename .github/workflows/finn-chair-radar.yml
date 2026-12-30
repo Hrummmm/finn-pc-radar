@@ -4,11 +4,15 @@ on:
   schedule:
     - cron: '9,39 * * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Парсинг без письма и изменения состояния'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
-# Не даём запускам наслаиваться: новый прогон отменяет ещё не завершившийся
 concurrency:
   group: finn-chair-radar
   cancel-in-progress: true
@@ -21,14 +25,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-
       - name: Install dependencies
         run: npm ci
-
       - name: Run Finn Chair Radar
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -40,12 +41,10 @@ jobs:
           PRICE_DROP_THRESHOLD: ${{ vars.PRICE_DROP_THRESHOLD || '200' }}
           MAX_SEEN_AGE_DAYS: ${{ vars.MAX_SEEN_AGE_DAYS || '60' }}
           LISTING_PAGES: ${{ vars.LISTING_PAGES || '3' }}
-          DRY_RUN: 'false'
-        # Discord и Gemini/аудитор по умолчанию выключены и из env не передаются.
+          DRY_RUN: ${{ inputs.dry_run || false }}
         run: node src/index.js
-
       - name: Commit updated seen_chairs.json
-        if: always() # коммитим даже если прогон упал — состояние дедупликации обновляется всегда
+        if: always() && inputs.dry_run != true
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: 'chore: update data/seen_chairs.json [skip ci]'

@@ -26,19 +26,6 @@ export const config = {
   // Почта — главный и единственный канал отчётов. В workflow ENABLE_EMAIL: 'true'.
   enableEmail: process.env.ENABLE_EMAIL === 'true',
 
-  // Discord выключен ПО УМОЛЧАНИЮ. Включить можно только явно: ENABLE_DISCORD=true
-  // (код модуля src/discord.js сохранён, но из пайплайна не вызывается).
-  enableDiscord: process.env.ENABLE_DISCORD === 'true',
-  discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL || '',
-  discordUserId: process.env.DISCORD_USER_ID || '',
-
-  // Gemini-аудитор выключен ПО УМОЛЧАНИЮ. Включить можно только явно: ENABLE_AUDITOR=true
-  // (код модуля src/auditor.js сохранён, но из пайплайна не вызывается).
-  enableAuditor: process.env.ENABLE_AUDITOR === 'true',
-  geminiApiKey: process.env.GEMINI_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
-  auditorMock: process.env.AUDITOR_MOCK === '1',
-
   // Категория «Kontorstoler / kontormøbler» на Finn recommerce (møbler -> kontor -> kontorstoler).
   finnCategoryCode: process.env.FINN_CATEGORY_CODE || '2.78.5196.215',
   finnMaxPrice: int(process.env.FINN_MAX_PRICE, 5000),

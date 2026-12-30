@@ -1,7 +1,7 @@
 {
-  "name": "finn-chair-radar",
-  "version": "1.0.0",
-  "description": "Finn.no radar for ergonomic office chairs (Kontorstoler) — Gmail reports",
+  "name": "finn-radar",
+  "version": "2.0.0",
+  "description": "Finn.no radars for ergonomic chairs and AM5 gaming PCs — Gmail reports",
   "type": "module",
   "private": true,
   "engines": {
@@ -9,11 +9,13 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "dry": "node src/index.js --dry-run"
+    "start:pc": "node src/pc-index.js",
+    "dry": "DRY_RUN=true node src/index.js",
+    "dry:pc": "DRY_RUN=true node src/pc-index.js"
   },
   "dependencies": {
     "cheerio": "^1.0.0",
     "dotenv": "^16.4.5",
-    "nodemailer": "^6.9.13"
+    "nodemailer": "^11.4.1"
   }
 }

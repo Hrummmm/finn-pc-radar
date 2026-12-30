@@ -20,34 +20,37 @@ export function randomCardDelay() {
 }
 
 /**
- * GET страницы с retry при 429/5xx: попытки 5 (минимум 4 повтора),
- * backoff 2s -> 4s -> 8s -> 16s + jitter. Таймаут на запрос 30 с.
+ * Общий GET Finn.no: 20 с таймаут, максимум 3 попытки, backoff 2→4→8 с.
+ * Повторяем только сетевые сбои/таймауты, 429 и 5xx. 403 и прочие 4xx
+ * возвращаются вызывающему коду сразу: страница пропускается, прогон живёт.
  */
-export async function fetchPage(url, { retries = 4, timeoutMs = 30000 } = {}) {
+export async function fetchPage(url, { attempts = 3, timeoutMs = 20000 } = {}) {
   let lastError;
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let res;
-      try {
-        res = await fetch(url, { headers: HEADERS, redirect: 'follow', signal: controller.signal });
-      } finally {
-        clearTimeout(timer);
-      }
+      const res = await fetch(url, { headers: HEADERS, redirect: 'follow', signal: controller.signal });
       if (res.status === 429 || (res.status >= 500 && res.status < 600)) {
-        if (attempt === retries) {
-          throw new Error(`HTTP ${res.status} после ${retries + 1} попыток: ${url}`);
+        lastError = new Error(`HTTP ${res.status} для ${url}`);
+        if (attempt < attempts) {
+          await sleep(2000 * 2 ** (attempt - 1) + jitter(250));
+          continue;
         }
-        await sleep(2000 * 2 ** attempt + jitter(500));
-        continue;
+        break;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status} для ${url}`);
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status} для ${url} (без retry)`);
+        err.status = res.status;
+        throw err;
+      }
       return await res.text();
     } catch (err) {
       lastError = err;
-      if (attempt === retries) break;
-      await sleep(2000 * 2 ** attempt + jitter(500));
+      if (err.status || attempt === attempts) break;
+      await sleep(2000 * 2 ** (attempt - 1) + jitter(250));
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));

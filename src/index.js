@@ -62,7 +62,7 @@ async function runTestCodePipeline(code) {
 }
 
 async function runPipeline() {
-  const state = loadState();
+  const state = loadState({ dryRun: config.dryRun });
   const nowIso = new Date().toISOString();
   const removed = prune(state, config.maxSeenAgeDays);
   if (removed > 0) log(`Prune seen_chairs.json: удалено ${removed} записей старше ${config.maxSeenAgeDays} дн.`);
@@ -189,14 +189,16 @@ async function runPipeline() {
       log(`Пост-фильтр отброшено: ${JSON.stringify(postCounters)}`);
     }
 
-    // Промежуточное сохранение: зафиксировать регистрации даже если почта упадёт
-    saveState(state);
-    log(`Состояние сохранено: ${Object.keys(state.items).length} записей в data/seen_chairs.json`);
+    // Dry-run строго read-only; в обычном режиме фиксируем регистрации до почты.
+    if (!config.dryRun) {
+      saveState(state);
+      log(`Состояние сохранено: ${Object.keys(state.items).length} записей в data/seen_chairs.json`);
+    } else {
+      log('DRY_RUN: состояние data/seen_chairs.json не изменено.');
+    }
 
     // --- Этап 5: почта (единственный канал отчётов; Discord/Gemini отключены) ---
-    if (!config.enableEmail) {
-      log('ENABLE_EMAIL !== true — почта не отправляется.');
-    } else if (candidates.length === 0) {
+    if (candidates.length === 0) {
       log('0 кандидатов — письмо не отправляется.');
     } else if (config.dryRun) {
       const { subject, text } = buildEmail(candidates);
@@ -204,6 +206,8 @@ async function runPipeline() {
       console.log('\n----- ПИСЬМО (dry-run) -----\n');
       console.log(text);
       console.log('\n----- КОНЕЦ ПИСЬМА -----');
+    } else if (!config.enableEmail) {
+      log('ENABLE_EMAIL !== true — почта не отправляется.');
     } else {
       const missing = validateMailConfig();
       if (missing.length > 0) {
@@ -215,11 +219,12 @@ async function runPipeline() {
       }
     }
   } finally {
-    // Состояние сохраняется всегда — и после удачной отправки, и при падении
-    try {
-      saveState(state);
-    } catch (err) {
-      log(`Не удалось сохранить состояние: ${err.message}`);
+    if (!config.dryRun) {
+      try {
+        saveState(state);
+      } catch (err) {
+        log(`Не удалось сохранить состояние: ${err.message}`);
+      }
     }
   }
 

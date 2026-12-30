@@ -53,6 +53,8 @@ const WRONG_TYPE =
 // Убитые / некомплект / непродажа
 const BROKEN =
   /defekt|[øo]delag[td]|siger|gassylinder|repobjekt|reservedeler|[øo]nskes\s*kj[øo]pt|kj[øo]pes\b|utleie/i;
+// Отдельные запчасти, а не кресло (например, «Armlener til håg stol»).
+const PARTS_ONLY = /^\s*(?:armlener|armlene|nakkest[øo]tte|hodest[øo]tte|hjul|sete|rygg)\s+(?:til|for)\b/i;
 // Критично: явно нет подлокотников/подголовника
 const NO_ARMRESTS = /uten\s+armlen|mangler\s+armlen|ikke\s+armlen/i;
 const NO_HEADREST = /uten\s+(nakke|hode)st[øo]tte|mangler\s+(nakke|hode)st[øo]tte/i;
@@ -112,6 +114,7 @@ export function prefilter(lot, cfg) {
   if (GAMING.test(title)) return { pass: false, reason: 'GAMING_CHAIR' };
   if (WRONG_TYPE.test(title)) return { pass: false, reason: 'WRONG_TYPE' };
   if (BROKEN.test(title)) return { pass: false, reason: 'BROKEN_OR_PARTS' };
+  if (PARTS_ONLY.test(title)) return { pass: false, reason: 'PARTS_ONLY' };
 
   // --- Whitelist по заголовку ---
   const hit = matchWhitelist(title);
@@ -150,6 +153,9 @@ export function postfilter(ad, lot, cfg) {
   if (GAMING.test(text)) return { pass: false, reason: 'GAMING_CHAIR' };
   if (WRONG_TYPE.test(text)) return { pass: false, reason: 'WRONG_TYPE' };
   if (BROKEN.test(text)) return { pass: false, reason: 'BROKEN_OR_PARTS' };
+  if (PARTS_ONLY.test(ad.title || '') || PARTS_ONLY.test(ad.description || '')) {
+    return { pass: false, reason: 'PARTS_ONLY' };
+  }
 
   // --- Критично: явное отсутствие подлокотников/подголовника ---
   if (NO_ARMRESTS.test(text)) return { pass: false, reason: 'NO_ARMRESTS' };
