@@ -9,6 +9,43 @@ function osloTimestamp(date = new Date()) {
   }).format(date);
 }
 
+export function osloDateTime(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Oslo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const value = (type) => parts.find((part) => part.type === type)?.value;
+  return { date: `${value('year')}-${value('month')}-${value('day')}`, hour: Number(value('hour')) };
+}
+
+export function shouldSendDailyDigest({ candidatesCount, state, now = new Date(), enabled = true, digestHour = 20 }) {
+  const { date, hour } = osloDateTime(now);
+  return enabled && candidatesCount === 0 && state.lastDigestDate !== date && hour >= digestHour;
+}
+
+export function buildPcDigest({ date, viewed, newCount, priceDropCount, rejectionCounters, state }) {
+  const topReasons = Object.entries(rejectionCounters)
+    .filter(([reason]) => reason !== 'PASS')
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5);
+  return {
+    subject: `[FINN-PC-RADAR] Дневной дайджест — ${date}`,
+    text: [
+      'Радар работает, подходящих ПК за текущий прогон не найдено.',
+      '',
+      `Просмотрено лотов: ${viewed}`,
+      `NEW: ${newCount}`,
+      `PRICE_DROP: ${priceDropCount}`,
+      `Лотов в состоянии: ${Object.keys(state.items).length}`,
+      `Последняя находка: ${state.lastFindAt || 'нет записи'}`,
+      '',
+      'Топ-5 причин отбраковки:',
+      ...(topReasons.length ? topReasons.map(([reason, count], index) => `${index + 1}. ${reason}: ${count}`) : ['Нет отбракованных лотов']),
+    ].join('\n'),
+  };
+}
+
 function buildLotBlock(candidate, index) {
   const specs = candidate.specs || {};
   const flags = [
@@ -44,8 +81,7 @@ export function buildPcEmail(candidates) {
   };
 }
 
-export async function sendPcBatch(candidates) {
-  const { subject, text } = buildPcEmail(candidates);
+async function sendPcMessage({ subject, text }) {
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: { user: pcConfig.gmailUser, pass: pcConfig.gmailAppPassword.replace(/\s/g, '') },
@@ -57,4 +93,12 @@ export async function sendPcBatch(candidates) {
     text,
   });
   return subject;
+}
+
+export async function sendPcBatch(candidates) {
+  return sendPcMessage(buildPcEmail(candidates));
+}
+
+export async function sendPcDigest(stats) {
+  return sendPcMessage(buildPcDigest(stats));
 }

@@ -3,7 +3,7 @@ import { pcConfig, pcListingUrl, validatePcMailConfig } from './pc-config.js';
 import { createStateStore, classify, register, prune } from './state.js';
 import { fetchPage, parseListingPage, parseAdPage, randomCardDelay } from './scraper.js';
 import { pcPrefilter, pcPostfilter } from './pc-filter.js';
-import { sendPcBatch, buildPcEmail } from './pc-mailer.js';
+import { sendPcBatch, sendPcDigest, buildPcEmail, buildPcDigest, osloDateTime, shouldSendDailyDigest } from './pc-mailer.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const store = createStateStore(path.resolve(process.cwd(), 'data', 'seen_pc.json'), 'seen_pc.json');
@@ -115,16 +115,35 @@ async function runPcPipeline() {
     log(`PC тиры: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}`);
     log(`PC этап 4: кандидатов ${candidates.length}; причины пост-фильтра: ${JSON.stringify(postCounters)}`);
 
+    const oslo = osloDateTime();
+    const digestDue = shouldSendDailyDigest({
+      candidatesCount: candidates.length,
+      state,
+      enabled: pcConfig.dailyDigest,
+      digestHour: pcConfig.digestHour,
+    });
+    const rejectionCounters = { ...preCounters };
+    for (const [reason, count] of Object.entries(postCounters)) increment(rejectionCounters, reason);
+    const digestStats = {
+      date: oslo.date,
+      viewed: lots.length,
+      newCount: dropCounters.UNKNOWN,
+      priceDropCount: dropCounters.PRICE_DROP,
+      rejectionCounters,
+      state,
+    };
+    if (!pcConfig.dryRun && candidates.length > 0) state.lastFindAt = nowIso;
+
     if (!pcConfig.dryRun) {
       store.saveState(state);
       log(`PC-состояние сохранено: ${Object.keys(state.items).length} записей в data/seen_pc.json`);
     } else log('DRY_RUN: состояние data/seen_pc.json не изменено.');
 
-    if (candidates.length === 0) {
-      log('[FINN-PC-RADAR] 0 кандидатов — письмо не отправлено.');
+    if (candidates.length === 0 && !digestDue) {
+      log(`[FINN-PC-RADAR] 0 кандидатов — письмо не отправлено. Дайджест не требуется (Oslo ${oslo.date}, час ${oslo.hour}).`);
     } else if (pcConfig.dryRun) {
-      const { subject, text } = buildPcEmail(candidates);
-      log(`DRY_RUN: письмо не отправлено. Subject: ${subject}`);
+      const { subject, text } = candidates.length > 0 ? buildPcEmail(candidates) : buildPcDigest(digestStats);
+      log(`DRY_RUN: ${candidates.length > 0 ? 'письмо' : 'дайджест'} не отправлен. Subject: ${subject}`);
       console.log('\n----- PC ПИСЬМО (dry-run) -----\n');
       console.log(text);
       console.log('\n----- КОНЕЦ PC ПИСЬМА -----');
@@ -134,9 +153,10 @@ async function runPcPipeline() {
       const missing = validatePcMailConfig();
       if (missing.length > 0) log(`PC-почта не настроена (отсутствуют: ${missing.join(', ')}) — отправка пропущена.`);
       else {
-        const subject = await sendPcBatch(candidates);
+        const subject = candidates.length > 0 ? await sendPcBatch(candidates) : await sendPcDigest(digestStats);
+        state.lastDigestDate = oslo.date;
         emailSent = true;
-        log(`Письмо отправлено: ${subject}`);
+        log(`${candidates.length > 0 ? 'Письмо отправлено' : 'Дайджест отправлен'}: ${subject}`);
       }
     }
   } finally {

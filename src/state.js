@@ -2,13 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 function emptyState() {
-  return { version: 1, items: {} };
+  return { version: 1, items: {}, lastDigestDate: null, lastFindAt: null };
 }
 
-/**
- * Создать хранилище состояния для конкретного радара. У каждого радара свой
- * файл: исторические data/seen.json и data/seen_chairs.json не сбрасываются.
- */
+/** Создать независимое хранилище состояния PC-радара. */
 export function createStateStore(statePath, label = path.basename(statePath)) {
   function loadState({ dryRun = false } = {}) {
     let raw;
@@ -36,7 +33,12 @@ export function createStateStore(statePath, label = path.basename(statePath)) {
         else dropped += 1;
       }
       if (dropped > 0) console.warn(`${label}: отброшено ${dropped} битых записей (некорректная структура)`);
-      return { version: 1, items };
+      return {
+        version: 1,
+        items,
+        lastDigestDate: typeof parsed.lastDigestDate === 'string' ? parsed.lastDigestDate : null,
+        lastFindAt: typeof parsed.lastFindAt === 'string' ? parsed.lastFindAt : null,
+      };
     } catch (err) {
       // Dry-run строго read-only: даже битый файл не переименовываем.
       if (dryRun) {
