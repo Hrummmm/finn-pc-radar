@@ -11,7 +11,11 @@ function osloTimestamp(date = new Date()) {
 
 function buildLotBlock(candidate, index) {
   const specs = candidate.specs || {};
-  const flags = [candidate.ramCheck ? 'RAM: CHECK' : null, candidate.topTier && candidate.total > 13000 ? 'TOP_TIER' : null].filter(Boolean);
+  const flags = [
+    candidate.ramCheck ? 'RAM: CHECK' : null,
+    candidate.topTier && candidate.total > 13000 ? 'TOP_TIER' : null,
+    candidate.intel1314Check ? 'INTEL_1314_CHECK' : null,
+  ].filter(Boolean);
   return [
     `=== PC #${index + 1} ===`,
     `FINN_CODE: ${candidate.finn_code}`,
@@ -19,6 +23,7 @@ function buildLotBlock(candidate, index) {
     candidate.status === 'PRICE_DROP'
       ? `STATUS: PRICE_DROP ${candidate.previous_price} kr -> ${candidate.price} kr`
       : 'STATUS: NEW',
+    `TIER: ${candidate.tier || 'AM5'}`,
     `TITLE: ${candidate.title}`,
     `PRICE_NOK: ${candidate.price ?? '[?]'}`,
     `TOTAL_NOK: ${candidate.total ?? '[?]'}`,

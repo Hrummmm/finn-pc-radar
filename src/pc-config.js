@@ -18,6 +18,7 @@ export const pcConfig = {
   maxSeenAgeDays: int(process.env.PC_MAX_SEEN_AGE_DAYS, 60),
   listingPages: 2,
   cardsMax: int(process.env.PC_CARDS_MAX, 80),
+  am5Only: process.env.PC_AM5_ONLY === 'true',
   dryRun: process.env.DRY_RUN === 'true' || process.argv.includes('--dry-run'),
 };
 

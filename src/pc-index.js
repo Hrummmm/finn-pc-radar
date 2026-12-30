@@ -98,16 +98,21 @@ async function runPcPipeline() {
           published_at: ad.published_at || lot.published_at,
           shipping_info: ad.shipping_info,
           total: post.total,
+          tier: post.tier,
           topTier: post.topTier,
           ramCheck: post.ramCheck,
+          intel1314Check: post.intel1314Check,
           specs: post.specs,
           ad,
         });
-        log(`  PC ${lot.finn_code}: OK, итог ${post.total} kr${post.topTier && post.total > 13000 ? ', TOP_TIER' : ''}`);
+        log(`  PC ${lot.finn_code}: OK [${post.tier}], итог ${post.total} kr${post.topTier && post.total > 13000 ? ', TOP_TIER' : ''}`);
       } catch (err) {
         log(`  PC ${lot.finn_code}: ОШИБКА — ${err.message} (карточка пропущена)`);
       }
     }
+    const tierCounters = { AM5: 0, BEST_IN_BUDGET: 0 };
+    for (const candidate of candidates) increment(tierCounters, candidate.tier);
+    log(`PC тиры: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}`);
     log(`PC этап 4: кандидатов ${candidates.length}; причины пост-фильтра: ${JSON.stringify(postCounters)}`);
 
     if (!pcConfig.dryRun) {
