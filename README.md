@@ -3,7 +3,7 @@
 Два независимых Node.js-радара Finn.no с отчётами на Gmail:
 
 - **FINN-CHAIR-RADAR** — эргономичные кресла из whitelist, география/доставка, скидки от 200 kr.
-- **FINN-PC-RADAR** — только AM5 + DDR5 32/64 GB и игровой GPU без 8 GB VRAM; итог до 13 000 NOK, а до 16 000 NOK — только TOP_TIER.
+- **FINN-PC-RADAR** — два тира: AM5 + DDR5 32/64 GB и BEST_IN_BUDGET для сильных AM4/Intel 12+; итог до 13 000 NOK, а до 16 000 NOK — только AM5 TOP_TIER.
 
 Gemini и Discord не используются. Подробная архитектура, фильтры и env — в `AUDIT.md`.
 

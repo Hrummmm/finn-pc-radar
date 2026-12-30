@@ -36,27 +36,37 @@
 
 ## FINN-PC-RADAR
 
-### Лента и бюджет
+### Лента и общие правила
 
 - Категория `product_category=2.93.3215.44`, `sort=PUBLISHED_DESC`, `price_to=16000`, ровно 2 страницы.
 - Цена обязательна. `TOTAL_NOK` включает 600 kr доставки, если нет явного `Gratis frakt`.
-- Основной потолок — **13 000 NOK итогом**.
-- Диапазон **13 001–16 000 NOK** допускается только с `TOP_TIER`: GPU RTX 4070 Ti / 4070 Ti Super / 4080 / 5070 Ti / RX 7900 XT / 7900 XTX / 9070 XT **или** CPU 7800X3D / 9800X3D. Остальные жёсткие фильтры при этом обязательны.
-- Итог выше 16 000 NOK отсекается даже для TOP_TIER.
+- GPU обязателен. Сохраняются баны GTX, RTX 20xx/3050/3070/3070 Ti/4060/5050/5060, RTX 3060 8 GB, 4060 Ti/5060 Ti без подтверждённых 16 GB, RX 570/580/5700/6600 non-XT/7600 и явные 8 GB VRAM. RTX 3060 12 GB и 4060 Ti 16 GB допускаются.
+- Общие баны: HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware; `Ønskes kjøpt`, `kjøpes`, `utleie`, дефекты, запчасти, Apple, офисные/серверные ПК и `PARTS_ONLY`.
 
-### Жёсткие фильтры
+### Тир 1 — `AM5`
 
-- **CPU:** только Ryzen 7000/8000/9000 (AM5). AM4, Intel, старые Ryzen и лоты без распознанного AM5 CPU отсекаются.
-- **RAM:** DDR5, 32 или 64 GB, штатные комплекты 2×16 или 2×32. Явные 16 GB, 2×8, одна планка или 4 планки отсекаются. Если RAM не указана, лот допускается с `RAM: CHECK`; если указана ёмкость без комплекта, также требуется ручная проверка комплекта.
-- **GPU:** обязательна. Банятся GTX, RTX 20xx/3050/3070/3070 Ti/4060/5050/5060, RTX 3060 8 GB, 4060 Ti/5060 Ti без подтверждённых 16 GB и с явными 8 GB, RX 570/580/5700/6600/7600, а также любой распознанный GPU с явными 8 GB рядом. RTX 3060 12 GB и 4060 Ti 16 GB допускаются.
-- **OEM:** HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware — без ценовых исключений.
-- **Прочее:** `Ønskes kjøpt`, `kjøpes`, `utleie`, `defekt`, `ødelagt`, `reservedeler`, Apple, офисные/серверные ПК и отдельные комплектующие (`PARTS_ONLY`).
+Прежние строгие правила сохранены без изменений:
+
+- Ryzen 7000/8000/9000; DDR5 32 или 64 GB в конфигурации 2×16 или 2×32.
+- Явные 16 GB, 2×8, одна или четыре планки отсекаются. Неизвестная RAM → `RAM: CHECK`; неизвестный комплект при известной ёмкости тоже требует проверки.
+- Основной итоговый потолок — **13 000 NOK**.
+- Коридор **13 001–16 000 NOK** только для `TOP_TIER`: RTX 4070 Ti / 4070 Ti Super / 4080 / 5070 Ti / RX 7900 XT / 7900 XTX / 9070 XT или CPU 7800X3D / 9800X3D. Все остальные фильтры обязательны.
+
+### Тир 2 — `BEST_IN_BUDGET`
+
+Сильные не-AM5 конфигурации за те же деньги:
+
+- **CPU:** Ryzen 5600/5600X/5700X/5700X3D/5800X/5800X3D/5900X/5950X либо Intel Core i5/i7/i9 12-го поколения и новее, начиная с i5-12400. i7/i9 13/14 gen не отсекаются, а получают `FLAGS: INTEL_1314_CHECK`.
+- **GPU:** минимум RTX 3060 с подтверждёнными 12 GB / RX 6600 XT / RX 6700 / Intel Arc B580; более сильные модели допускаются после общего VRAM-фильтра.
+- **RAM:** минимум 16 GB, включая 2×8; DDR4 допускается. Неизвестная RAM не режется и получает `RAM: CHECK`.
+- **Цена:** только итог **≤ 13 000 NOK**. Коридора 13–16k у этого тира нет.
+- `PC_AM5_ONLY=true` полностью отключает тир 2 и возвращает строгий AM5-only режим. В workflow флаг не задаётся, поэтому по умолчанию оба тира активны.
 
 ### PC-письмо
 
 Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM` (Europe/Oslo). Ноль кандидатов — письмо не отправляется.
 
-Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS` (CPU/GPU/RAM/SSD, неизвестное `[?]`), `FLAGS` (`RAM: CHECK`, `TOP_TIER`), `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER: AM5 | BEST_IN_BUDGET`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS` (CPU/GPU/RAM/SSD, неизвестное `[?]`), `FLAGS` (`RAM: CHECK`, `TOP_TIER`, `INTEL_1314_CHECK`), `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr. Лог содержит отдельные счётчики `AM5` и `BEST_IN_BUDGET`.
 
 ## FINN-CHAIR-RADAR
 
@@ -86,7 +96,7 @@
 |---|---|---|
 | `GMAIL_USER` | — | Оба; Gmail-отправитель, секрет |
 | `GMAIL_APP_PASSWORD` | — | Оба; App Password, секрет |
-| `TARGET_EMAIL` | — | Оба; получатель, секрет |
+| `TARGET_EMAIL` | `taran.v.kross@gmail.com` в Actions Secrets | Оба; актуальный получатель, секрет |
 | `ENABLE_EMAIL` | `false`; в Actions `true` | Оба; разрешение отправки |
 | `DRY_RUN` | `false` | Оба; без письма и записи состояния |
 | `FINN_CATEGORY_CODE` | `2.78.5196.215` | Кресла |
@@ -102,8 +112,9 @@
 | `PC_PRICE_DROP_THRESHOLD` | `500` | ПК |
 | `PC_MAX_SEEN_AGE_DAYS` | `60` | ПК |
 | `PC_CARDS_MAX` | `80` | ПК |
+| `PC_AM5_ONLY` | `false` | ПК; `true` отключает BEST_IN_BUDGET |
 
-Нужны только три Actions Secrets: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL`. Они уже настроены; значения не читались и не изменялись. Необязательные `vars` кресел сохранены. PC-параметры имеют безопасные дефолты и могут задаваться env при локальном запуске.
+Нужны только три Actions Secrets: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL`. Получатель обновлён владельцем на `taran.v.kross@gmail.com`; остальные значения не читались и не изменялись. Необязательные `vars` кресел сохранены. PC-параметры имеют безопасные дефолты и могут задаваться env при локальном запуске.
 
 ## GitHub Actions
 
