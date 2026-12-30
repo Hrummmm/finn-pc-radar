@@ -1,17 +1,15 @@
 {
   "name": "finn-radar",
   "version": "2.0.0",
-  "description": "Finn.no radars for ergonomic chairs and AM5 gaming PCs — Gmail reports",
+  "description": "Finn.no gaming PC radar — Gmail reports",
   "type": "module",
   "private": true,
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "start:pc": "node src/pc-index.js",
-    "dry": "DRY_RUN=true node src/index.js",
-    "dry:pc": "DRY_RUN=true node src/pc-index.js"
+    "start": "node src/pc-index.js",
+    "dry": "DRY_RUN=true node src/pc-index.js"
   },
   "dependencies": {
     "cheerio": "^1.0.0",

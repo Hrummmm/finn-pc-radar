@@ -1,8 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const CHAIR_STATE_PATH = path.resolve(process.cwd(), 'data', 'seen_chairs.json');
-
 function emptyState() {
   return { version: 1, items: {} };
 }
@@ -69,10 +67,6 @@ export function createStateStore(statePath, label = path.basename(statePath)) {
 
   return { loadState, saveState, statePath };
 }
-
-const chairStore = createStateStore(CHAIR_STATE_PATH, 'seen_chairs.json');
-export const loadState = chairStore.loadState;
-export const saveState = chairStore.saveState;
 
 export function isKnown(state, finnCode) {
   return Object.prototype.hasOwnProperty.call(state.items, finnCode);
