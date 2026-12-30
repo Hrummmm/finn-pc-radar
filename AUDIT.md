@@ -1,163 +1,140 @@
-# AUDIT — Finn Chair Radar (переход с мониторинга игровых ПК)
+# AUDIT — FINN-CHAIR-RADAR + FINN-PC-RADAR
 
-Дата перехода: 2026-11-23. Репозиторий: `Hrummmm/finn-pc-radar` (ветка `main`).
+Дата аудита: 2026-12-30. Репозиторий: `Hrummmm/finn-pc-radar`, ветка `main`.
+В репозитории работают два независимых радара Finn.no. Единственный канал отчётов — Gmail; Gemini и Discord удалены из кода и не используются.
 
-## Что сделано
-
-Радар перепрофилирован с мониторинга игровых стационарных ПК на мониторинг
-**эргономичных офисных кресел** на Finn.no (категория «Kontorstoler»,
-`product_category=2.78.5196.215`). Единственный канал отчётов — **Gmail**
-(существующий модуль `src/mailer.js` на nodemailer). **Discord и Gemini-аудитор
-выключены по умолчанию**: их код сохранён (`src/discord.js`, `src/auditor.js`,
-`src/pricing.js`, `src/active_deals.js`), но пайплайн их не вызывает, секреты
-из workflow не передаются. Письмо формируется из отфильтрованных кандидатов
-без ИИ-аудита.
-
-## Архитектура (по файлам)
+## Архитектура
 
 | Файл | Назначение |
 |---|---|
-| `src/index.js` | Главный пайплайн: этапы 1–5, логирование, обработка ошибок без падения прогона, try/finally для сохранения состояния |
-| `src/config.js` | Env-конфиги, дефолты, построители URL ленты / брендовых проходов / карточки, список `BRAND_QUERIES` |
-| `src/scraper.js` | HTTP-слой Finn.no: retry с backoff при 429/5xx, парсинг ленты (`article.sf-search-ad`), парсинг карточки (JSON-LD + DOM), распознавание типа объявления (`sale` / `free` («Gis bort») / `wanted` («Ønskes kjøpt»)) |
-| `src/prefilter.js` | Двухступенчатые жёсткие фильтры: `prefilter` (по данным ленты) и `postfilter` (по полному описанию карточки) |
-| `src/mailer.js` | Формирование и отправка письма через Gmail (nodemailer) |
-| `src/state.js` | Состояние дедупликации `data/seen_chairs.json`: атомарная запись (tmp + rename), чтение с бэкапом битого JSON |
-| `src/discord.js`, `src/auditor.js`, `src/pricing.js`, `src/active_deals.js` | Неактивные модули прежней версии (ПК + Discord + Gemini). Сохранены в репо, из пайплайна не импортируются |
+| `src/index.js` | Пайплайн кресел: лента и брендовые запросы → дедуп → пре-фильтр → карточки и пост-фильтр → Gmail |
+| `src/config.js` | Env, дефолты и URL кресельного радара |
+| `src/prefilter.js` | Whitelist, авто-баны, география и доставка кресел |
+| `src/mailer.js` | Тема, текст и Gmail-отправка кресельного отчёта |
+| `src/pc-index.js` | Независимый PC-пайплайн: 2 страницы → дедуп → пре-фильтр → карточки и спеки → Gmail |
+| `src/pc-config.js` | PC-конфиг: категория, 13 000/16 000 NOK, PRICE_DROP 500 NOK |
+| `src/pc-filter.js` | Детерминированное извлечение CPU/GPU/RAM/SSD и жёсткие PC-фильтры |
+| `src/pc-mailer.js` | PC-письмо в формате `=== PC #N ===` |
+| `src/scraper.js` | Общий HTTP-клиент и DOM/JSON-LD-парсеры ленты и карточек |
+| `src/state.js` | Общие дедуп/PRICE_DROP/prune и фабрика независимых хранилищ; tmp + rename |
+| `src/pricing.js` | `TOTAL_NOK = цена + 600 kr`, кроме явного `Gratis frakt` |
+| `data/seen_chairs.json` | Состояние только кресел |
+| `data/seen_pc.json` | Состояние только ПК |
+| `data/seen.json` | Исторический PC-файл старой версии; не читается и не перезаписывается |
 
-### Пайплайн (src/index.js)
+Прямые зависимости минимальны: `cheerio`, `dotenv`, `nodemailer`. Node.js 22+. Неиспользуемые `auditor.js`, `discord.js`, `active_deals.js` и связанные env удалены.
 
-1. **Этап 0 — состояние.** `loadState()` читает `data/seen_chairs.json` (битый
-   JSON → бэкап + старт с пустым состоянием, без падения). `prune` удаляет
-   записи старше `MAX_SEEN_AGE_DAYS`.
-2. **Этап 1 — сбор ленты.** Первые `LISTING_PAGES` (дефолт 3) страниц категории
-   `2.78.5196.215` с сортировкой `PUBLISHED_DESC` и `price_to=5000`, ПЛЮС
-   брендовые проходы `q=` для `kinnarps`, `håg`, `savo`, `rh+logic`,
-   `herman+miller`, `steelcase`, `malmstolen`. Дедупликация по `finn_code` (Map).
-   «Ønskes kjøpt» помечается `ad_type: 'wanted'` и режется фильтром; «Gis bort»
-   (цена 0/null) НЕ исключается.
-3. **Этап 2 — дедупликация и трекинг цены.** Код есть в состоянии и цена не
-   упала → пропуск. Цена упала на `PRICE_DROP_THRESHOLD` (дефолт 200) и более →
-   `PRICE_DROP (было -> стало)`. Иначе `NEW`.
-4. **Этап 3 — пре-фильтр по данным ленты** (`prefilter`): статусы, ценовой
-   потолок, авто-баны по заголовку, whitelist по заголовку (если бренд не в
-   заголовке — лот уходит в карточку с `whitelistPending`).
-5. **Этап 4 — карточки + пост-фильтр** (`postfilter`): полный текст
-   заголовок+описание → whitelist, авто-баны, критичные дефекты (нет подлокотников/
-   подголовника), доставка/география, флаги. ВСЕ скачанные карточки регистрируются
-   в состоянии (включая отсеянные), чтобы не приходили повторно. Лимит `CARDS_MAX`
-   (дефолт 120) защищает тайм-бюджет прогона.
-6. **Этап 5 — почта.** Если кандидатов 0 — письмо не отправляется. Иначе
-   батч-письмо `[FINN-CHAIR-RADAR] Новые кресла (N шт.) — YYYY-MM-DD HH:MM`.
-   Состояние сохраняется и после этапа 4, и в `finally` (всегда).
+## Сеть и устойчивость
 
-Ошибки на любом этапе логируются и не роняют прогон (за исключением фатальных
-— они дают exit code 1, но состояние всё равно сохранено через `finally`).
+- Таймаут каждого HTTP-запроса — 20 секунд.
+- Максимум 3 попытки; сетевые ошибки, таймауты, HTTP 429 и 5xx повторяются с backoff 2 → 4 → 8 секунд (между попытками используются первые две паузы, с небольшим jitter).
+- HTTP 403 и другие неповторяемые 4xx не ретраятся. Ошибка страницы/карточки логируется, объект пропускается, остальной прогон продолжается.
+- Между карточками сохранена пауза 1,5–3 секунды; PC дополнительно делает паузу между страницами ленты.
+- User-Agent — браузерный, Accept-Language — норвежский.
+- Ошибки парсинга/запроса одной карточки не меняют статус прогона. Карточка с ошибкой не регистрируется как обработанная и может быть повторена позже.
+- `CARDS_MAX=120` для кресел и `PC_CARDS_MAX=80` для ПК ограничивают длительность прогона.
 
-## Фильтрация (src/prefilter.js)
+## FINN-PC-RADAR
 
-### Whitelist (пропускаем ТОЛЬКО эти бренды/модели)
+### Лента и бюджет
 
-- **Топ-тир (`TIER: TOP_SCANDI`)**: Kinnarps (6000/8000/9000/Plus/Capella),
-  RH (Logic 400/300/200, Mereo, Activ), HÅG/HAG (Sofi, Creed, H04, H05, Futu,
-  Tribute, Capisco), Savo (S3, Soul, Spine, Invite, Ikon), Herman Miller
-  (Aeron, Mirra, Embody, Sayl), Steelcase (Leap, Gesture, Think, Please),
-  Malmstolen, Vitra (ID Trim, Headline), Martela (Logic, James), KAB Seating,
-  Flokk, Giroflex, Interstuhl, Sedus, Haworth, Humanscale.
-- **Бюджетный тир (`TIER: BUDGET_OK`) — ТОЛЬКО при цене ≤ 2500 kr**:
-  IKEA Järvfjället, Sihoo (M57/C300/Doro), Svive Nord Prestige,
-  IKEA Matchspel, IKEA Gruppspel.
+- Категория `product_category=2.93.3215.44`, `sort=PUBLISHED_DESC`, `price_to=16000`, ровно 2 страницы.
+- Цена обязательна. `TOTAL_NOK` включает 600 kr доставки, если нет явного `Gratis frakt`.
+- Основной потолок — **13 000 NOK итогом**.
+- Диапазон **13 001–16 000 NOK** допускается только с `TOP_TIER`: GPU RTX 4070 Ti / 4070 Ti Super / 4080 / 5070 Ti / RX 7900 XT / 7900 XTX / 9070 XT **или** CPU 7800X3D / 9800X3D. Остальные жёсткие фильтры при этом обязательны.
+- Итог выше 16 000 NOK отсекается даже для TOP_TIER.
 
-Проверка — регекспами по заголовку (этап 3) и по заголовку+описанию (этап 4).
-Если ни на одной ступени совпадения нет — `NO_WHITELIST_MATCH`, реджект.
+### Жёсткие фильтры
 
-### Жёсткий авто-бан (всегда реджект)
+- **CPU:** только Ryzen 7000/8000/9000 (AM5). AM4, Intel, старые Ryzen и лоты без распознанного AM5 CPU отсекаются.
+- **RAM:** DDR5, 32 или 64 GB, штатные комплекты 2×16 или 2×32. Явные 16 GB, 2×8, одна планка или 4 планки отсекаются. Если RAM не указана, лот допускается с `RAM: CHECK`; если указана ёмкость без комплекта, также требуется ручная проверка комплекта.
+- **GPU:** обязательна. Банятся GTX, RTX 20xx/3050/3070/3070 Ti/4060/5050/5060, RTX 3060 8 GB, 4060 Ti/5060 Ti без подтверждённых 16 GB и с явными 8 GB, RX 570/580/5700/6600/7600, а также любой распознанный GPU с явными 8 GB рядом. RTX 3060 12 GB и 4060 Ti 16 GB допускаются.
+- **OEM:** HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware — без ценовых исключений.
+- **Прочее:** `Ønskes kjøpt`, `kjøpes`, `utleie`, `defekt`, `ødelagt`, `reservedeler`, Apple, офисные/серверные ПК и отдельные комплектующие (`PARTS_ONLY`).
 
-- Игровые/мусор: gamingstol, DXRacer, AKRacing, Secretlab, Arozzi,
-  Noblechairs, l33t, Trust, Dacota, Cepter, Mission SG, Svive (кроме Nord
-  Prestige), Renberget, Millberget, Flintan, Skruvsta, Hattefjäll, Langfjäll,
-  **Markus** (банится по специальному требованию).
-- Не тот тип мебели: spisestol, barstol, barnestol, krakk, besøksstol,
-  konferansestol, møteromsstol, loungestol, lenestol, kontorpult, skrivebord.
-- Убитые/некомплект/непродажа: defekt, ødelagt, siger, gassylinder,
-  repobjekt, reservedeler, ønskes kjøpt, kjøpes, utleie.
-- Критично: явное отсутствие подлокотников/подголовника (uten armlener,
-  mangler armlener, ikke armlener, uten nakkestøtte, uten hodestøtte,
-  mangler nakkestøtte) — реджект.
+### PC-письмо
 
-### Доставка и география (пользователь в 8800 Sandnessjøen, Nordland)
+Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM` (Europe/Oslo). Ноль кандидатов — письмо не отправляется.
 
-- **Пропуск**, если ХОТЯ БЫ одно: 1) Fiks ferdig / в описании `kan sendes` /
-  `sender gjerne` / `posten` / `frakt`; 2) локация в Nordland/Helgeland
-  (индекс 8000–8999 или Sandnessjøen, Alstahaug, Mosjøen, Mo i Rana, Bodø,
-  Brønnøysund, Nordland, Helgeland).
-- **Реджект**, если индекс вне 8000–8999 И нет доставки И в описании
-  `må hentes` / `kun henting` / `sendes ikke` / `hentes i`, либо индекс вне
-  диапазона и нет никаких признаков доставки (`FAR_AWAY_NO_SHIPPING`).
-- Если локация не распарсилась и признаков доставки нет — лот пропускается
-  с `SHIPPING_INFO: n/a` (консервативно, чтобы не потерять хорошие лоты
-  с нестандартным форматом адреса).
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS` (CPU/GPU/RAM/SSD, неизвестное `[?]`), `FLAGS` (`RAM: CHECK`, `TOP_TIER`), `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
 
-### Флаги в письме
+## FINN-CHAIR-RADAR
 
-- `HEADREST: YES` (nakkestøtte/hodestøtte/headrest/nakkepute), иначе `CHECK_PHOTO`.
-- `ARMRESTS: YES` (armlener/armlene/armrest), иначе `CHECK_PHOTO`.
-- `BRAND_MATCH` — какой бренд/модель сработала.
-- `TIER: TOP_SCANDI | BUDGET_OK`.
-- `PRICE_DROP` — повторная отправка при снижении цены ≥ 200 kr:
-  `STATUS: PRICE_DROP (old -> new)`.
+Прежние фильтры сохранены:
 
-## Дедупликация (критичный фикс)
+- Категория `2.78.5196.215`, 3 свежие страницы до 5000 kr плюс брендовые проходы Kinnarps, HÅG, Savo, RH Logic, Herman Miller, Steelcase, Malmstolen.
+- Whitelist: Kinnarps, RH, HÅG (включая Capisco), Savo, Herman Miller, Steelcase, Malmstolen, Vitra, Martela, KAB, Flokk, Giroflex, Interstuhl, Sedus, Haworth, Humanscale. Бюджетные IKEA Järvfjället/Matchspel/Gruppspel, Sihoo и Svive Nord Prestige — только до 2500 kr.
+- Авто-баны игровых/неподходящих кресел, сломанных лотов, запчастей, объявлений о покупке/аренде, явного отсутствия подлокотников/подголовника.
+- География: Nordland/индексы 8000–8999 или признаки отправки/Fiks ferdig; явный самовывоз вне региона отсекается.
+- Повторный отчёт при снижении цены минимум на 200 kr. «Gis bort» без цены допускается как новый лот.
+- Добавлен точечный `PARTS_ONLY`: например, `Armlener til håg stol` больше не принимается за кресло.
 
-Баг: в письме за 18:15 уже отправленные ранее лоты пришли повторно как `NEW`.
+Письмо: `[FINN-CHAIR-RADAR] Новые кресла (N шт.) — YYYY-MM-DD HH:MM`; ноль кандидатов — не отправляется.
 
-Исправления:
+## Дедупликация и состояние
 
-1. Новый файл состояния **`data/seen_chairs.json`** (старый `data/seen.json`
-   оставлен в репо как исторический артефакт, не используется и не сбрасывается).
-2. `src/state.js`: корректное чтение в начале прогона (битый JSON → бэкап +
-   пустое состояние, без падения), атомарная запись (tmp + rename),
-   валидация записей с ценой `null` (для «Gis bort»).
-3. Workflow: auto-commit шаг коммитит `data/seen_chairs.json`
-   (раньше коммитился `data/seen.json` — состояние кресел терялось между
-   прогонами, отсюда повторные `NEW`).
-4. Логика: `NEW` только если `finn_code` нет в состоянии. После этапа 4 все
-   скачанные коды с ценой пишутся в состояние; повторное сохранение — в
-   `finally` после попытки отправки письма.
-5. Добавлен защитный лимит `CARDS_MAX=120` и дедупликация лотов из ленты и
-   брендовых проходов по `finn_code`.
+1. В начале загружается только файл своего радара; записи старше 60 дней удаляются в памяти.
+2. Лоты дедуплицируются по `finn_code`. Неизвестный код → `NEW`; известный без достаточного снижения → `SKIP_SAME_PRICE`; снижение ≥ порога → `PRICE_DROP`.
+3. Все успешно скачанные карточки регистрируются, включая отсеянные пост-фильтром. Ошибочные карточки не регистрируются.
+4. Запись атомарная: временный файл с PID + `rename`; временный файл очищается при ошибке.
+5. Битый JSON в обычном режиме сохраняется в `.corrupt-<timestamp>` перед пересозданием. В dry-run ничего не переименовывается.
+6. Каждый workflow коммитит только свой файл. Существующие `seen.json` и `seen_chairs.json` не сбрасывались.
 
-## Таблица env-конфигов
+## Env
 
-| Имя | Дефолт | Назначение |
+| Имя | Дефолт | Область / назначение |
 |---|---|---|
-| `GMAIL_USER` | — | Gmail-отправитель (обязателен для отправки) |
-| `GMAIL_APP_PASSWORD` | — | App-пароль Gmail (обязателен для отправки) |
-| `TARGET_EMAIL` | — | Кому отправлять отчёт (обязателен для отправки) |
-| `ENABLE_EMAIL` | `false` (в workflow `'true'`) | Включить отправку письма |
-| `FINN_CATEGORY_CODE` | `2.78.5196.215` | Код категории Finn (Kontorstoler) |
-| `FINN_MAX_PRICE` | `5000` | Потолок цены в ленте, NOK |
-| `PRICE_DROP_THRESHOLD` | `200` | Снижение цены для повторного письма, NOK |
-| `LISTING_PAGES` | `3` | Сколько страниц свежей ленты обходить |
-| `MAX_SEEN_AGE_DAYS` | `60` | Срок хранения записей состояния |
-| `DRY_RUN` | `false` | Печатать письмо в консоль, не отправлять |
-| `CARDS_MAX` | `120` | Максимум карточек, скачиваемых за прогон |
-| `ENABLE_DISCORD` | `false` | **OFF по умолчанию.** Вернуть Discord (также нужны `DISCORD_WEBHOOK_URL`, `DISCORD_USER_ID`) — требует возврата кода в `index.js` |
-| `ENABLE_AUDITOR` | `false` | **OFF по умолчанию.** Вернуть Gemini-аудит (также нужен `GEMINI_API_KEY`) — требует возврата кода в `index.js` |
+| `GMAIL_USER` | — | Оба; Gmail-отправитель, секрет |
+| `GMAIL_APP_PASSWORD` | — | Оба; App Password, секрет |
+| `TARGET_EMAIL` | — | Оба; получатель, секрет |
+| `ENABLE_EMAIL` | `false`; в Actions `true` | Оба; разрешение отправки |
+| `DRY_RUN` | `false` | Оба; без письма и записи состояния |
+| `FINN_CATEGORY_CODE` | `2.78.5196.215` | Кресла |
+| `FINN_MAX_PRICE` | `5000` | Кресла, цена ленты и жёсткий предел |
+| `PRICE_DROP_THRESHOLD` | `200` | Кресла |
+| `LISTING_PAGES` | `3` | Кресла |
+| `MAX_SEEN_AGE_DAYS` | `60` | Кресла |
+| `CARDS_MAX` | `120` | Кресла |
+| `PC_FINN_CATEGORY_CODE` | `2.93.3215.44` | ПК |
+| `PC_FINN_MAX_PRICE` | `16000` | ПК, цена ленты |
+| `PC_TARGET_MAX_TOTAL` | `13000` | ПК, обычный итоговый потолок |
+| `PC_PRICE_HARD_MAX_TOTAL` | `16000` | ПК, абсолютный итоговый предел |
+| `PC_PRICE_DROP_THRESHOLD` | `500` | ПК |
+| `PC_MAX_SEEN_AGE_DAYS` | `60` | ПК |
+| `PC_CARDS_MAX` | `80` | ПК |
 
-## Workflow (`.github/workflows/finn-radar.yml`)
+Нужны только три Actions Secrets: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL`. Они уже настроены; значения не читались и не изменялись. Необязательные `vars` кресел сохранены. PC-параметры имеют безопасные дефолты и могут задаваться env при локальном запуске.
 
-- Расписание: cron `9,39 * * * *` (каждые 30 минут), плюс ручной
-  `workflow_dispatch`. `timeout-minutes: 15`, concurrency-группа с
-  отменой незавершённого прогона.
-- Этапы: checkout → setup-node 22 → `npm ci` → `node src/index.js`
-  (env: только почтовые секреты + `ENABLE_EMAIL=true` + FINN-параметры;
-  **Discord/Gemini секреты не передаются**) → auto-commit
-  `data/seen_chairs.json` (всегда, `if: always()`).
+## GitHub Actions
 
-## Как включить обратно Discord/Gemini (не рекомендуется)
+| Workflow | Файл | Cron UTC | Состояние |
+|---|---|---|---|
+| Кресла | `.github/workflows/finn-chair-radar.yml` | `9,39 * * * *` | `data/seen_chairs.json` |
+| ПК | `.github/workflows/finn-pc-radar.yml` | `19,49 * * * *` | `data/seen_pc.json` |
 
-Код модулей сохранён, но `src/index.js` их не импортирует. Для возврата нужно
-вернуть этапы аудита/публикации в `index.js` (взять из git-истории), задать
-`ENABLE_AUDITOR=true` / `ENABLE_DISCORD=true` и снова добавить секреты в env
-workflow. Штатный режим работы — Gmail-only, без ИИ-аудита.
+Оба имеют `workflow_dispatch` с boolean `dry_run=false`, `timeout-minutes: 15`, Node 22, `npm ci`, `contents: write` и отдельные concurrency-группы. Auto-commit пропускается при `dry_run=true`.
+
+## Dry-run
+
+```bash
+npm ci
+DRY_RUN=true node src/index.js
+DRY_RUN=true node src/pc-index.js
+```
+
+Секреты для dry-run не нужны. При кандидатах письмо печатается в лог, но не отправляется; JSON-состояния не записываются. В Actions: Run workflow → выбрать `dry_run=true`.
+
+## Исправления этого аудита
+
+- Возвращён второй PC-радар с новыми жёсткими фильтрами, отдельным состоянием, письмом и workflow.
+- **Критично:** раньше dry-run вызывал `saveState` до почты и в `finally`; теперь оба радара строго read-only.
+- **Критично:** старый HTTP-клиент ретраил 403/другие 4xx и делал до 5 попыток по 30 секунд; теперь 3 попытки по 20 секунд только для сети/429/5xx.
+- Состояние обобщено без смешивания файлов; добавлены валидация, уникальный tmp и очистка tmp после ошибки.
+- `classify` защищён от некорректной/null цены.
+- Счётчики причин пре-/пост-фильтра выводятся всегда, включая пустой PC post-filter.
+- Удалены мёртвые Gemini/Discord/active-deals модули и их конфигурация.
+- Nodemailer обновлён до 11.x; lockfile синхронизирован, `npm ci` проходит.
+- Исправлен ложный кандидат кресел с отдельными подлокотниками.
+- Workflow кресел переименован в `finn-chair-radar.yml`, оба получили dry-run input и изолированные auto-commit.
+
+Примечание по зависимостям: `npm audit` на момент проверки сообщает об advisory в транзитивных пакетах Cheerio 1.2.0 (`css-what`, `domutils`, `parse5`). Совместимого исправленного релиза Cheerio 1.x нет; принудительные major-overrides ломали парсер и были откачены. Парсер обрабатывает только HTML Finn, без пользовательских CSS-селекторов; обновить следует после выхода совместимого исправления.

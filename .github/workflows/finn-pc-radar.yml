@@ -1,0 +1,48 @@
+name: finn-pc-radar
+
+on:
+  schedule:
+    - cron: '19,49 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Парсинг без письма и изменения состояния'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: finn-pc-radar
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci
+      - name: Run Finn PC Radar
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TARGET_EMAIL: ${{ secrets.TARGET_EMAIL }}
+          ENABLE_EMAIL: 'true'
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: node src/pc-index.js
+      - name: Commit updated seen_pc.json
+        if: always() && inputs.dry_run != true
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: 'chore: update data/seen_pc.json [skip ci]'
+          file_pattern: 'data/seen_pc.json'
+          commit_user_name: 'github-actions[bot]'
+          commit_user_email: '41898282+github-actions[bot]@users.noreply.github.com'

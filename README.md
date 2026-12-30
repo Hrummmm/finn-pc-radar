@@ -1,53 +1,32 @@
-# Finn PC Radar (Gmail Bridge + Discord Auditor)
+# FINN Radar: кресла и игровые ПК
 
-Радар объявлений Finn.no в категории «Stasjonær PC»: собирает ленту, фильтрует,
-парсит карточки, прогоняет кандидатов через Gemini-аудитор и публикует прошедшие
-лоты в Discord; `data/active_deals.json` отслеживает проданные и подешевевшие лоты.
-Почта на Gmail — опциональный канал.
+Два независимых Node.js-радара Finn.no с отчётами на Gmail:
 
-## Запуск за 5 шагов
+- **FINN-CHAIR-RADAR** — эргономичные кресла из whitelist, география/доставка, скидки от 200 kr.
+- **FINN-PC-RADAR** — только AM5 + DDR5 32/64 GB и игровой GPU без 8 GB VRAM; итог до 13 000 NOK, а до 16 000 NOK — только TOP_TIER.
 
-1. Перейди в папку проекта `finn-pc-radar` и установи зависимости: `npm install`.
-2. Создай `.env` (скопируй из `.env.example`) и заполни нужные переменные (см. таблицу ниже). Минимум для полного цикла — `DISCORD_WEBHOOK_URL` и `GEMINI_API_KEY`; без них радар работает в режиме парсинга без отправки.
-3. (Опционально) Gmail App Password: [myaccount.google.com](https://myaccount.google.com) → Безопасность → Двухэтапная аутентификация → Пароли приложений. Почта уходит только при `ENABLE_EMAIL=true`.
-4. (Для запуска в GitHub Actions) добавь секреты: Settings → Secrets and variables → Actions. Git push `active_deals.json` из кода использует `GITHUB_TOKEN` (permissions `contents: write`).
-5. Включи workflow `finn-radar` на вкладке Actions (cron каждые 15 минут), а для локального запуска используй `npm start`.
+Gemini и Discord не используются. Подробная архитектура, фильтры и env — в `AUDIT.md`.
 
-## Локальные команды
+## Локально
 
-- `npm start` — полный прогон; без webhook/ключа — только парсинг и сохранение `data/seen.json`.
-- `npm run dry` — прогон без отправки: печатаются Discord payload'ы и записи active_deals.
-- `AUDITOR_MOCK=1 node src/index.js --dry-run` — офлайн-демо пайплайна без ключа Gemini.
-- `node src/index.js --test-code 463531098` — распарсить одну карточку по finn-коду.
+```bash
+npm ci
+DRY_RUN=true node src/index.js       # кресла
+DRY_RUN=true node src/pc-index.js    # ПК
+```
 
-## Как это работает
+Dry-run не требует секретов, не отправляет письмо и не изменяет `data/seen_chairs.json` / `data/seen_pc.json`.
 
-0. **Refresh active_deals** (в начале каждого прогона) — для каждой записи `data/active_deals.json`: `checkAdStatus(url)` (пауза 1.5–2 с). Продано/резерв/удалено → сообщение удаляется из Discord (DELETE, 404 игнор) и запись стирается. Цена упала → пересчёт торга, сообщение редактируется (PATCH) со строкой «📉 PRICE_DROP (было X → стало Y)». Изменения файла коммитятся и пушатся из кода (`git add data/active_deals.json && git commit && git pull --rebase && git push`, токен — `GITHUB_TOKEN`); падение пуша не роняет прогон.
-1. **Лента** — 2 страницы выдачи категории `2.93.3215.44` (Stasjonær PC) с сортировкой `PUBLISHED_DESC` и фильтром цены до `FINN_MAX_PRICE` NOK.
-2. **Дедупликация** — `data/seen.json` (коммитится в репозиторий), повторный лот попадает в отчёт только при скидке ≥ `PRICE_DROP_THRESHOLD` NOK; записи старше `MAX_SEEN_AGE_DAYS` дней удаляются.
-3. **Пре-фильтр (заголовок)** — отбрасывает проданные/зарезервированные, обмен, объявления «только видеокарта/монитор/корпус», Apple-устройства, офисные линейки и мини-ПК (ThinkCentre/EliteDesk/OptiPlex/NUC/GMKTEC/Beelink/MinisForum/Amiga/alt-i-ett/Xeon/Quadro), слабые/устаревшие GPU (GTX 7/9/10/16, RTX 20/3050/5050, RX 570/580/5700/6600/7600, Radeon 780M, UHD Graphics) при любой цене, дешёвые OEM-серии (Victus/Nitro/Aspire/Greencom) и классические OEM-коробки дороже 11 000 NOK, а также лоты вне диапазона `MIN_PRICE`–21 000 NOK.
-4. **Карточки + пост-фильтр (описание)** — полный текст описания; по описанию дополнительно отсеиваются Apple/офисные линейки, OEM-модели дороже 11 000 NOK и слабые GPU дороже 9 000 NOK. Исключение — RTX 4060 Ti/5060 Ti: 16 GB засчитываются только если «16 gb» в пределах 25 символов после упоминания модели; «8 gb» в тех же ±25 символах — отсев (защита от «16GB DDR5» в другом месте описания). Отсеянные лоты всё равно регистрируются в `data/seen.json`.
-5. **Аудитор (Gemini, structured JSON)** — кандидаты батчами по 5 (пауза 2 с между запросами), таймаут 45 с, retry 2→4→8 с при 429/5xx. Модель применяет бюджетные правила (до 15 000 / супер-топ 15 001–20 000), авто-баны (OEM, перекупские сборки, 8 GB GPU > 9 000, AM4/DDR4 > 10 500, 2×8 DDR5 > 11 500, Intel 13/14 без чека и BIOS) и анти-галлюцинацию: неизвестные мать/БП/RAM/чек → `[?]` и `needs_check: true`. На выходе — только прошедшие лоты с вердиктом («Срочно брать»/«Стоит проверить»/«На грани»), сегментом, итоговой ценой (цена + 600 kr если не «Gratis frakt»), торгом (5–12 %, до 15 % если висит > 3 недель) и готовым сообщением продавцу на норвежском + перевод. `GEMINI_API_KEY` не задан — аудит пропускается (лог). `AUDITOR_MOCK=1` — детерминированный фейк-ответ той же схемы.
-6. **Discord** — каждая сделка → embed (цвет по вердикту, сегмент в заголовке, цена/итог/торг, суть, шаблон сообщения в код-блоке, перевод). Пинг `<@DISCORD_USER_ID>` только для «Срочно брать»/«Супер-топ». 0 новых лотов → ничего не отправляется. Без `DISCORD_WEBHOOK_URL` модуль молча пропускается — радар работает как раньше (Gmail).
-7. **Почта** — одно письмо на Gmail с полными описаниями кандидатов, ТОЛЬКО если `ENABLE_EMAIL=true`; иначе тихо пропускается.
+Для реального запуска нужны `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL` и `ENABLE_EMAIL=true`:
 
-## Настройки (.env)
+```bash
+node src/index.js
+node src/pc-index.js
+```
 
-| Переменная | Дефолт | Назначение |
-|---|---|---|
-| `GMAIL_USER` | — | отправитель Gmail |
-| `GMAIL_APP_PASSWORD` | — | пароль приложения (16 символов, без пробелов) |
-| `TARGET_EMAIL` | — | получатель отчёта |
-| `ENABLE_EMAIL` | — | `true` — отправлять письмо (иначе почта тихо отключена) |
-| `GEMINI_API_KEY` | — | ключ Gemini для аудитора |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | модель Gemini |
-| `AUDITOR_MOCK` | — | `1` — детерминированный фейк-аудит (офлайн-тест) |
-| `DISCORD_WEBHOOK_URL` | — | webhook канала Discord |
-| `DISCORD_USER_ID` | — | ID пользователя для пинга «Срочно брать» |
-| `GITHUB_TOKEN` | — | используется кодом для push `data/active_deals.json` в Actions |
-| `FINN_CATEGORY_CODE` | `2.93.3215.44` | код категории Finn.no |
-| `FINN_MAX_PRICE` | `21000` | потолок цены в ленте, NOK |
-| `PRICE_DROP_THRESHOLD` | `500` | порог скидки для повторного попадания в отчёт, NOK |
-| `MIN_PRICE` | `4500` | минимальная цена лота, NOK |
-| `MAX_SEEN_AGE_DAYS` | `60` | срок хранения записей дедупликации |
-| `DRY_RUN` | `false` | `true` — не отправлять ничего (Discord/Gmail/git), печатать payload'ы |
+## GitHub Actions
+
+- Кресла: `.github/workflows/finn-chair-radar.yml`, cron `9,39 * * * *`.
+- ПК: `.github/workflows/finn-pc-radar.yml`, cron `19,49 * * * *`.
+
+Оба доступны для ручного запуска; optional input `dry_run` отключает письмо, запись состояния и auto-commit. В Actions Secrets должны быть только Gmail-секреты, перечисленные выше.
