@@ -75,9 +75,11 @@ function buildLotBlock(candidate, index) {
 }
 
 export function buildPcEmail(candidates) {
+  const tierOrder = { AM5: 0, BEST_IN_BUDGET: 1, VALUE: 2 };
+  const ordered = [...candidates].sort((a, b) => (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
   return {
     subject: `[FINN-PC-RADAR] Новые ПК (${candidates.length} шт.) — ${osloTimestamp()}`,
-    text: candidates.map(buildLotBlock).join('\n\n\n'),
+    text: ordered.map(buildLotBlock).join('\n\n\n'),
   };
 }
 

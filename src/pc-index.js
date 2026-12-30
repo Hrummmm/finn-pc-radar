@@ -110,9 +110,9 @@ async function runPcPipeline() {
         log(`  PC ${lot.finn_code}: ОШИБКА — ${err.message} (карточка пропущена)`);
       }
     }
-    const tierCounters = { AM5: 0, BEST_IN_BUDGET: 0 };
+    const tierCounters = { AM5: 0, BEST_IN_BUDGET: 0, VALUE: 0 };
     for (const candidate of candidates) increment(tierCounters, candidate.tier);
-    log(`PC тиры: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}`);
+    log(`PC тиры: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}, VALUE=${tierCounters.VALUE}`);
     log(`PC этап 4: кандидатов ${candidates.length}; причины пост-фильтра: ${JSON.stringify(postCounters)}`);
 
     const oslo = osloDateTime();

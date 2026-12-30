@@ -13,6 +13,7 @@ export const pcConfig = {
   finnCategoryCode: process.env.PC_FINN_CATEGORY_CODE || '2.93.3215.44',
   finnMaxPrice: int(process.env.PC_FINN_MAX_PRICE, 16000),
   targetMaxTotal: int(process.env.PC_TARGET_MAX_TOTAL, 13000),
+  valueMaxTotal: int(process.env.PC_VALUE_MAX_TOTAL, 11000),
   priceHardMaxTotal: int(process.env.PC_PRICE_HARD_MAX_TOTAL, 16000),
   priceDropThreshold: int(process.env.PC_PRICE_DROP_THRESHOLD, 500),
   maxSeenAgeDays: int(process.env.PC_MAX_SEEN_AGE_DAYS, 60),
