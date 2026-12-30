@@ -13,9 +13,10 @@ on:
 permissions:
   contents: write
 
+# Оба радара пишут в main, поэтому не запускаем их одновременно.
 concurrency:
-  group: finn-chair-radar
-  cancel-in-progress: true
+  group: finn-radars-main
+  cancel-in-progress: false
 
 jobs:
   scan:
@@ -45,9 +46,14 @@ jobs:
         run: node src/index.js
       - name: Commit updated seen_chairs.json
         if: always() && inputs.dry_run != true
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: 'chore: update data/seen_chairs.json [skip ci]'
-          file_pattern: 'data/seen_chairs.json'
-          commit_user_name: 'github-actions[bot]'
-          commit_user_email: '41898282+github-actions[bot]@users.noreply.github.com'
+        run: |
+          if git diff --quiet -- data/seen_chairs.json; then
+            echo 'Состояние кресел не изменилось — коммит не нужен.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/seen_chairs.json
+          git commit -m 'chore: update data/seen_chairs.json [skip ci]'
+          git pull --rebase origin main
+          git push origin main

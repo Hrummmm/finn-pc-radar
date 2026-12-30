@@ -112,7 +112,7 @@
 | Кресла | `.github/workflows/finn-chair-radar.yml` | `9,39 * * * *` | `data/seen_chairs.json` |
 | ПК | `.github/workflows/finn-pc-radar.yml` | `19,49 * * * *` | `data/seen_pc.json` |
 
-Оба имеют `workflow_dispatch` с boolean `dry_run=false`, `timeout-minutes: 15`, Node 22, `npm ci`, `contents: write` и отдельные concurrency-группы. Auto-commit пропускается при `dry_run=true`.
+Оба имеют `workflow_dispatch` с boolean `dry_run=false`, `timeout-minutes: 15`, Node 22, `npm ci` и `contents: write`. Общая concurrency-группа `finn-radars-main` не даёт двум прогонам одновременно менять main; отмена уже идущего прогона выключена. Auto-commit выполняется штатным Git с `pull --rebase` перед push и пропускается при `dry_run=true`. Это исправляет обнаруженный при боевой проверке non-fast-forward при одновременном обновлении разных JSON.
 
 ## Dry-run
 
