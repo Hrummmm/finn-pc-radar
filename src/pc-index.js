@@ -101,6 +101,7 @@ async function runPcPipeline() {
           tier: post.tier,
           aiReady: post.aiReady,
           priceSuspicious: post.priceSuspicious,
+          upgradeRam: post.upgradeRam,
           topTier: post.topTier,
           cpuCheck: post.cpuCheck,
           ramCheck: post.ramCheck,

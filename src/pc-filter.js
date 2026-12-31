@@ -133,13 +133,32 @@ function extractRam(text) {
   return { unknown, total, kits, kitText, ddr5, raw: totalMatch?.[0] || kitText || null };
 }
 
-function ramRejection(ram) {
+function ramRejection(ram, allow16 = false) {
   if (!ram.ddr5 || /\bddr4\b/i.test(ram.kitText || '')) return 'RAM_NOT_DDR5';
   if (ram.kits.some((k) => k.sticks === 4 || k.sticks === 1 || k.each === 8)) return 'RAM_BAD_CONFIGURATION';
-  if (ram.total === 16) return 'RAM_16GB';
+  if (ram.total === 16) return allow16 ? null : 'RAM_BELOW_32';
   if (ram.total !== 32 && ram.total !== 64) return 'RAM_NOT_32_64GB';
   if (ram.kits.length > 0 && !((ram.kits[0].sticks === 2 && ram.kits[0].each === 16) || (ram.kits[0].sticks === 2 && ram.kits[0].each === 32))) return 'RAM_BAD_CONFIGURATION';
   return null;
+}
+
+function isTop16Cpu(cpu) {
+  if (/\bryzen\s*(?:[3579]\s*)?(?:5800x3d|5800x|5900x|5950x|7700|7800x3d|9700x|9800x3d)\b/i.test(cpu || '')) return true;
+  const intel = /\bi([79])[-\s]*(\d{5})(?:k|kf|f|t)?\b/i.exec(cpu || '');
+  return Boolean(intel) && Math.floor(Number(intel[2]) / 1000) >= 12;
+}
+
+function isTop16Gpu(text, gpu) {
+  const model = Number(gpu.model);
+  const suffix = (gpu.suffix || '').toLowerCase();
+  if (gpu.nvidia === 'RTX') {
+    if (/^(?:3080|3090)$/.test(gpu.model) && (suffix === '' || suffix === 'ti')) return true;
+    if (/^40\d\d$/.test(gpu.model) && model >= 4070) return true;
+    if (/^50\d\d$/.test(gpu.model) && model >= 5070) return true;
+    return gpu.model === '5060' && suffix === 'ti' && hasVramNear(text, gpu, 16);
+  }
+  if (gpu.amd) return /^(?:7800\s*xt|7900\s*xt|7900\s*xtx|9070|9070\s*xt)$/i.test(`${gpu.model} ${gpu.suffix || ''}`.trim());
+  return false;
 }
 
 function extractSsd(text) {
@@ -198,12 +217,14 @@ export function pcPostfilter(ad, lot, cfg) {
   if (gpuReason) return reject(false, gpuReason);
 
   const ram = extractRam(text);
-  if (!ram.unknown && tier === 'AM5') {
-    const ramReason = ramRejection(ram);
-    if (ramReason) return reject(false, ramReason);
-  } else if (!ram.unknown && tier !== 'AM5' && ram.total < 16) return reject(false, 'RAM_BELOW_16GB');
-
   const ssd = extractSsd(text);
+  const upgradeRam = !ram.unknown && ram.total === 16 && !cpuCheck && Boolean(ssd) && isTop16Cpu(cpu) && isTop16Gpu(text, gpu);
+  if (!ram.unknown && ram.total < 32 && !upgradeRam) return reject(false, 'RAM_BELOW_32');
+  if (!ram.unknown && tier === 'AM5') {
+    const ramReason = ramRejection(ram, upgradeRam);
+    if (ramReason) return reject(false, ramReason);
+  }
+
   const price = ad.price ?? lot.price ?? null;
   if (!Number.isFinite(price)) return reject(false, 'NO_PRICE');
   const total = computeTotal(price, ad.shipping_info);
@@ -223,6 +244,7 @@ export function pcPostfilter(ad, lot, cfg) {
     total,
     aiReady,
     priceSuspicious,
+    upgradeRam,
     topTier,
     cpuCheck,
     ramCheck: ram.unknown,

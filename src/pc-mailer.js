@@ -65,6 +65,7 @@ function buildLotBlock(candidate, index) {
       : 'STATUS: NEW',
     `TIER: ${candidate.tier || 'AM5'}`,
     `AI_READY: ${candidate.aiReady ? 'YES' : 'NO'}`,
+    ...(candidate.upgradeRam ? ['UPGRADE_RAM: YES — 16 GB, докупить до 32+ ГБ (топ-начинка, единственный компромисс)'] : []),
     `TITLE: ${candidate.title}`,
     `PRICE_NOK: ${candidate.price ?? '[?]'}`,
     `TOTAL_NOK: ${candidate.total ?? '[?]'}`,
