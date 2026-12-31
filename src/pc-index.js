@@ -87,8 +87,7 @@ async function runPcPipeline() {
         const post = pcPostfilter(ad, lot, pcConfig);
         increment(postCounters, post.reason);
         if (!post.pass) {
-          const missing = post.missingSpecs?.length ? `; нет: ${post.missingSpecs.join(', ')}` : '';
-          log(`  PC ${lot.finn_code}: отсеян (${post.reason}${missing})`);
+          log(`  PC ${lot.finn_code}: отсеян (${post.reason})`);
           continue;
         }
         candidates.push({
@@ -101,6 +100,9 @@ async function runPcPipeline() {
           total: post.total,
           tier: post.tier,
           topTier: post.topTier,
+          cpuCheck: post.cpuCheck,
+          ramCheck: post.ramCheck,
+          ssdCheck: post.ssdCheck,
           intel1314Check: post.intel1314Check,
           specs: post.specs,
           ad,

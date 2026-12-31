@@ -4,6 +4,7 @@ const APPLE = /\bapple\b|\bimac\b|\bmac\s?(?:mini|studio|pro)\b|\bmacbook\b/i;
 const OFFICE = /thinkcentre|thinkstation|elitedesk|prodesk|optiplex|\bworkstation\b|arbeidsstasjon|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|\bxeon\b|\bquadro\b/i;
 const OEM = /\bhp\s*(?:omen|pavilion|victus)\b|\bomen\b|\bvictus\b|\bmsi\s*(?:mag\s*)?infinite\b|\bacer\s*(?:predator|nitro)\b|\bpredator\b|\blenovo\s*(?:legion|loq)\b|\blegion\b|\bloq\b|\bdell\b|\balienware\b/i;
 const NOT_FOR_SALE = /[øo]nskes\s*kj[øo]pt|\bkj[øo]pes\b|\butleie\b|\bdefekt\w*\b|[øo]delag\w*|\breservedeler\b|\brepobjekt\b/i;
+const MISSING_COMPONENT = /(?:\b(?:uten|mangler|without|no)\s+(?:[\w/+&-]+\s+){0,3}?(?:ram|minne|memory|ssd|harddisk|hard\s*disk|lagring|storage|cpu|prosessor|processor)\b)|(?:(?:^|[^\p{L}\p{N}_])без\s+(?:[\w/+&-]+\s+){0,2}(?:озу|оперативной\s+памяти|ssd|накопителя|процессора)(?=$|[^\p{L}\p{N}_]))/iu;
 const PARTS = /skjermkort|graphics\s*card|videokort|\bgpu\b|\bmonitor\b|\bskjerm\b|\bkabinett\b|\bpc\s*case\b|\bhovedkort\b|\bmotherboard\b|\bprosessor\b|\bcpu\b|\bram\b|\bssd\b|\bstr[øo]mforsyning\b|\bpsu\b/i;
 const PC_WORD = /\bpc\b|datamaskin|stasjon[æa]r|station[æa]r|gaming\s*(?:pc|computer)|desktop\s*(?:pc|computer)|komplett/i;
 const INTEL = /\bintel\b|\bcore\s*i[3579][-\s]?\d|\b\d{4,5}\s*(?:k|kf|f)\b/i;
@@ -82,7 +83,7 @@ const ALLOWED_AMD_GPUS = new Set([
 
 /** Единая планка производительности для всех тиров: не слабее RTX 3060 Ti. */
 function gpuRejection(gpu) {
-  if (!gpu) return 'SPECS_INCOMPLETE';
+  if (!gpu) return 'GPU_MISSING';
   if (gpu.arc) return /^(?:B570|B580)$/.test(gpu.model) ? null : 'GPU_BELOW_3060_TI';
   if (gpu.amd) {
     const key = `${gpu.model} ${gpu.suffix || ''}`.trim().toUpperCase();
@@ -165,31 +166,29 @@ export function pcPostfilter(ad, lot, cfg) {
   if (OFFICE.test(text)) return reject(false, 'OFFICE_PC');
   if (isPartsOnly(ad.title || lot.title || '')) return reject(false, 'PARTS_ONLY');
 
+  if (MISSING_COMPONENT.test(text)) return reject(false, 'MISSING_COMPONENT');
+
   const am5Cpu = extractCpu(text);
   if (am5Cpu && (INTEL.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   const budgetCpu = am5Cpu ? null : extractBudgetCpu(text);
-  if (!am5Cpu && !budgetCpu) {
-    if (INTEL.test(text) || AM4.test(text)) return reject(false, 'CPU_NOT_AM5');
-    return reject(false, 'SPECS_INCOMPLETE', { missingSpecs: ['CPU'] });
-  }
+  if (!am5Cpu && !budgetCpu && (INTEL.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   if (!am5Cpu && cfg.am5Only) return reject(false, 'CPU_NOT_AM5');
-  const tier = am5Cpu ? 'AM5' : budgetCpu.tier;
-  const cpu = am5Cpu || budgetCpu.name;
+  // Неизвестный CPU не повышаем до AM5/BEST: применяем консервативный лимит VALUE.
+  const tier = am5Cpu ? 'AM5' : budgetCpu?.tier || 'VALUE';
+  const cpuCheck = !am5Cpu && !budgetCpu;
+  const cpu = am5Cpu || budgetCpu?.name || '[?]';
 
   const gpu = extractGpu(text);
   const gpuReason = gpuRejection(gpu);
-  if (gpuReason) return reject(false, gpuReason, gpuReason === 'SPECS_INCOMPLETE' ? { missingSpecs: ['GPU'] } : {});
+  if (gpuReason) return reject(false, gpuReason);
 
   const ram = extractRam(text);
-  if (ram.unknown || (tier === 'AM5' && ram.kits.length === 0)) return reject(false, 'SPECS_INCOMPLETE', { missingSpecs: ['RAM'] });
-  if (tier === 'AM5') {
+  if (!ram.unknown && tier === 'AM5') {
     const ramReason = ramRejection(ram);
     if (ramReason) return reject(false, ramReason);
-  } else if (ram.total < 16) return reject(false, 'RAM_BELOW_16GB');
+  } else if (!ram.unknown && tier !== 'AM5' && ram.total < 16) return reject(false, 'RAM_BELOW_16GB');
 
   const ssd = extractSsd(text);
-  if (!ssd) return reject(false, 'SPECS_INCOMPLETE', { missingSpecs: ['SSD'] });
-
   const price = ad.price ?? lot.price ?? null;
   if (!Number.isFinite(price)) return reject(false, 'NO_PRICE');
   const total = computeTotal(price, ad.shipping_info);
@@ -200,12 +199,15 @@ export function pcPostfilter(ad, lot, cfg) {
   if (tier === 'AM5' && total > cfg.targetMaxTotal && !topTier) return reject(false, 'OVER_13000_NOT_TOP_TIER');
 
   const memoryType = tier === 'AM5' ? ' DDR5' : /\bddr5\b/i.test(text) ? ' DDR5' : /\bddr4\b/i.test(text) ? ' DDR4' : '';
-  const ramLabel = `${ram.total} GB${memoryType}${ram.kitText ? ` (${ram.kitText})` : ''}`;
+  const ramLabel = ram.unknown ? '[?]' : `${ram.total} GB${memoryType}${ram.kitText ? ` (${ram.kitText})` : ''}`;
   return reject(true, 'PASS', {
     tier,
-    specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd },
+    specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd || '[?]' },
     total,
     topTier,
+    cpuCheck,
+    ramCheck: ram.unknown,
+    ssdCheck: !ssd,
     intel1314Check: Boolean(budgetCpu?.intel1314Check),
   });
 }
