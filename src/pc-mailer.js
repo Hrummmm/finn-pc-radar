@@ -53,6 +53,7 @@ function buildLotBlock(candidate, index) {
     candidate.ramCheck ? 'RAM: CHECK' : null,
     candidate.ssdCheck ? 'SSD: CHECK' : null,
     candidate.topTier && candidate.total > 13000 ? 'TOP_TIER' : null,
+    candidate.priceSuspicious ? 'PRICE_SUSPICIOUS' : null,
     candidate.intel1314Check ? 'INTEL_1314_CHECK' : null,
   ].filter(Boolean);
   return [
@@ -63,6 +64,7 @@ function buildLotBlock(candidate, index) {
       ? `STATUS: PRICE_DROP ${candidate.previous_price} kr -> ${candidate.price} kr`
       : 'STATUS: NEW',
     `TIER: ${candidate.tier || 'AM5'}`,
+    `AI_READY: ${candidate.aiReady ? 'YES' : 'NO'}`,
     `TITLE: ${candidate.title}`,
     `PRICE_NOK: ${candidate.price ?? '[?]'}`,
     `TOTAL_NOK: ${candidate.total ?? '[?]'}`,
@@ -78,9 +80,11 @@ function buildLotBlock(candidate, index) {
 
 export function buildPcEmail(candidates) {
   const tierOrder = { AM5: 0, BEST_IN_BUDGET: 1, VALUE: 2 };
-  const ordered = [...candidates].sort((a, b) => (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
+  const ordered = [...candidates].sort((a, b) => Number(b.aiReady) - Number(a.aiReady) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
+  const aiReadyCount = candidates.filter((candidate) => candidate.aiReady).length;
+  const countLabel = aiReadyCount > 0 ? `${candidates.length} шт., AI_READY: ${aiReadyCount}` : `${candidates.length} шт.`;
   return {
-    subject: `[FINN-PC-RADAR] Новые ПК (${candidates.length} шт.) — ${osloTimestamp()}`,
+    subject: `[FINN-PC-RADAR] Новые ПК (${countLabel}) — ${osloTimestamp()}`,
     text: ordered.map(buildLotBlock).join('\n\n\n'),
   };
 }

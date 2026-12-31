@@ -99,6 +99,8 @@ async function runPcPipeline() {
           shipping_info: ad.shipping_info,
           total: post.total,
           tier: post.tier,
+          aiReady: post.aiReady,
+          priceSuspicious: post.priceSuspicious,
           topTier: post.topTier,
           cpuCheck: post.cpuCheck,
           ramCheck: post.ramCheck,

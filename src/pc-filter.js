@@ -75,6 +75,21 @@ function extractGpu(text) {
   };
 }
 
+function hasVramNear(text, gpu, size) {
+  const near = text
+    .slice(Math.max(0, gpu.index - 12), Math.min(text.length, gpu.end + 24))
+    .replace(/\b[124]\s*[x×]\s*\d+\s*gb\b/gi, '')
+    .replace(/\b\d+\s*gb\s*(?:ram|ddr[45]|minne)\b/gi, '');
+  return new RegExp(`\\b${size}\\s*gb\\b`, 'i').test(near);
+}
+
+function isAiReady(text, gpu) {
+  if (gpu.nvidia !== 'RTX') return false;
+  const suffix = (gpu.suffix || '').toLowerCase();
+  if (gpu.model === '3090') return suffix === '';
+  return /^(?:4060|5060)$/.test(gpu.model) && suffix === 'ti' && hasVramNear(text, gpu, 16);
+}
+
 const ALLOWED_AMD_GPUS = new Set([
   '6700 XT', '6750 XT', '6800', '6800 XT', '6900 XT', '6950 XT',
   '7700 XT', '7800 XT', '7900 XT', '7900 XTX',
@@ -194,6 +209,8 @@ export function pcPostfilter(ad, lot, cfg) {
   const total = computeTotal(price, ad.shipping_info);
   if (!Number.isFinite(total) || total > cfg.priceHardMaxTotal) return reject(false, 'TOTAL_ABOVE_16000');
   const topTier = tier === 'AM5' && isTopTier(cpu, gpu);
+  const aiReady = isAiReady(text, gpu);
+  const priceSuspicious = gpu.nvidia === 'RTX' && gpu.model === '3090' && !(gpu.suffix || '').toLowerCase().includes('ti') && total <= 13000;
   if (tier === 'BEST_IN_BUDGET' && total > cfg.targetMaxTotal) return reject(false, 'BEST_IN_BUDGET_OVER_13000');
   if (tier === 'VALUE' && total > cfg.valueMaxTotal) return reject(false, 'VALUE_OVER_11000');
   if (tier === 'AM5' && total > cfg.targetMaxTotal && !topTier) return reject(false, 'OVER_13000_NOT_TOP_TIER');
@@ -204,6 +221,8 @@ export function pcPostfilter(ad, lot, cfg) {
     tier,
     specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd || '[?]' },
     total,
+    aiReady,
+    priceSuspicious,
     topTier,
     cpuCheck,
     ramCheck: ram.unknown,

@@ -40,6 +40,18 @@
 - **8 GB VRAM само по себе больше не бан:** производительность определяется моделью, а не объёмом памяти. Поэтому RTX 3060 Ti 8 GB, RTX 4060 8 GB и 4060 Ti 8/16 GB допускаются, а более слабая RTX 3060 12 GB отсекается.
 - Общие баны: HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware; объявления о покупке/аренде, дефекты, запчасти, Apple, офисные/серверные ПК и `PARTS_ONLY`.
 
+## AI_READY для локальных нейронок
+
+Для комфортного запуска локальных нейросетей важен не только GPU, но и достаточный объём VRAM: ориентир — **16 GB и больше**. `AI_READY: YES` получают только RTX 4060 Ti / 5060 Ti с явно подтверждёнными 16 GB около модели карточки, а также RTX 3090 non-Ti с 24 GB. Версии 4060/5060 Ti с 8 GB или без указания VRAM проходят обычный GPU-фильтр, но получают `AI_READY: NO`; RTX 3090 Ti в текущем правиле также не считается AI-ready.
+
+Ценовые ориентиры для ручной проверки:
+
+- RTX 5060 Ti 16 GB + Ryzen 5800X/5900X + 32 GB RAM + 1 TB SSD — итог до **13 000 NOK**;
+- RTX 4060 Ti 16 GB — итог до **11 000–11 500 NOK**;
+- RTX 3090 за итоговую цену **≤ 13 000 NOK** — подозрительно дёшево: лот дополнительно получает `PRICE_SUSPICIOUS`, нужно проверить дефекты и состояние карты.
+
+AI-ready не меняет ценовые потолки и не заменяет проверки комплектности.
+
 ## Неполные описания и явное отсутствие комплектующих
 
 Неполное описание само по себе не является причиной отказа. Если CPU, RAM или SSD не удалось распознать, лот допускается с флагами `CPU: CHECK`, `RAM: CHECK`, `SSD: CHECK` и значением `[?]` в соответствующем поле. GPU остаётся исключением: он обязан быть распознан и пройти allowlist, иначе `GPU_MISSING` / `GPU_BELOW_3060_TI`.
@@ -77,9 +89,9 @@
 
 ## Письма и иерархия
 
-Обычная тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM` (Europe/Oslo). Находки сортируются: **AM5 → BEST_IN_BUDGET → VALUE**.
+Обычная тема при отсутствии AI-ready: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM`; при `M > 0`: `[FINN-PC-RADAR] Новые ПК (N шт., AI_READY: M) — YYYY-MM-DD HH:MM` (Europe/Oslo). Сначала сортируются все AI-ready, затем остальные; внутри обеих групп действует стабильный порядок **AM5 → BEST_IN_BUDGET → VALUE**.
 
-Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr. Лог содержит счётчики всех трёх тиров.
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `AI_READY`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_SUSPICIOUS` добавляется в `FLAGS` для RTX 3090 non-Ti при итоге ≤ 13 000 NOK. `PRICE_DROP old->new` требует снижения минимум на 500 kr. Лог содержит счётчики всех трёх тиров.
 
 ### Дневной дайджест «радар жив»
 
