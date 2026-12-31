@@ -1,32 +1,36 @@
-# FINN Radar: кресла и игровые ПК
+# FINN-PC-RADAR
 
-Два независимых Node.js-радара Finn.no с отчётами на Gmail:
+Node.js-радар игровых ПК на Finn.no с отчётами на Gmail. Кресельный радар полностью удалён.
 
-- **FINN-CHAIR-RADAR** — эргономичные кресла из whitelist, география/доставка, скидки от 200 kr.
-- **FINN-PC-RADAR** — два тира: AM5 + DDR5 32/64 GB и BEST_IN_BUDGET для сильных AM4/Intel 12+; итог до 13 000 NOK, а до 16 000 NOK — только AM5 TOP_TIER.
+Три тира:
 
-Gemini и Discord не используются. Подробная архитектура, фильтры и env — в `AUDIT.md`.
+- **AM5** — DDR5 32/64 GB, итог до 13 000 NOK; до 16 000 NOK только TOP_TIER.
+- **BEST_IN_BUDGET** — сильные AM4/Intel 12+, минимум 16 GB RAM, итог до 13 000 NOK.
+- **VALUE** — Ryzen 3000/5000 или Intel 10/11 gen, минимум 16 GB RAM, итог до 11 000 NOK.
+
+GTX 1080 Ti и RTX 2080 Ti допускаются в BEST_IN_BUDGET и VALUE. Запрет 8 GB VRAM и общие баны сохраняются. В письме порядок: AM5 → BEST_IN_BUDGET → VALUE.
+
+При нуле кандидатов после 20:00 Europe/Oslo отправляется не более одного дневного дайджеста со статистикой прогона. Подробности — в `AUDIT.md`.
 
 ## Локально
 
 ```bash
 npm ci
-DRY_RUN=true node src/index.js       # кресла
-DRY_RUN=true node src/pc-index.js    # ПК
+DRY_RUN=true node src/pc-index.js
 ```
 
-Dry-run не требует секретов, не отправляет письмо и не изменяет `data/seen_chairs.json` / `data/seen_pc.json`.
+Dry-run не требует секретов, не отправляет письма и не изменяет `data/seen_pc.json`.
 
 Для реального запуска нужны `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL` и `ENABLE_EMAIL=true`:
 
 ```bash
-node src/index.js
 node src/pc-index.js
 ```
 
 ## GitHub Actions
 
-- Кресла: `.github/workflows/finn-chair-radar.yml`, cron `9,39 * * * *`.
-- ПК: `.github/workflows/finn-pc-radar.yml`, cron `19,49 * * * *`.
+Workflow `.github/workflows/finn-pc-radar.yml`, cron `19,49 * * * *`.
 
-Оба доступны для ручного запуска; optional input `dry_run` отключает письмо, запись состояния и auto-commit. В Actions Secrets должны быть только Gmail-секреты, перечисленные выше.
+- `dry_run=true` — только парсинг, без писем и записи состояния.
+- `test_email=true` — только SMTP-проверка и тестовое письмо на `TARGET_EMAIL`.
+- `DAILY_DIGEST=true` и `DIGEST_HOUR=20` действуют по умолчанию.

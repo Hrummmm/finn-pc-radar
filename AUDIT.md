@@ -1,151 +1,121 @@
-# AUDIT — FINN-CHAIR-RADAR + FINN-PC-RADAR
+# AUDIT — FINN-PC-RADAR
 
-Дата аудита: 2026-12-30. Репозиторий: `Hrummmm/finn-pc-radar`, ветка `main`.
-В репозитории работают два независимых радара Finn.no. Единственный канал отчётов — Gmail; Gemini и Discord удалены из кода и не используются.
+Дата аудита: 2026-12-31. Репозиторий: `Hrummmm/finn-pc-radar`, ветка `main`.
+В репозитории остаётся только PC-радар Finn.no. Кресельный workflow, модули и `seen_chairs.json` удалены; история Git сохраняет прежние версии. Единственный канал отчётов — Gmail; Gemini и Discord не используются.
 
 ## Архитектура
 
 | Файл | Назначение |
 |---|---|
-| `src/index.js` | Пайплайн кресел: лента и брендовые запросы → дедуп → пре-фильтр → карточки и пост-фильтр → Gmail |
-| `src/config.js` | Env, дефолты и URL кресельного радара |
-| `src/prefilter.js` | Whitelist, авто-баны, география и доставка кресел |
-| `src/mailer.js` | Тема, текст и Gmail-отправка кресельного отчёта |
-| `src/pc-index.js` | Независимый PC-пайплайн: 2 страницы → дедуп → пре-фильтр → карточки и спеки → Gmail |
-| `src/pc-config.js` | PC-конфиг: категория, 13 000/16 000 NOK, PRICE_DROP 500 NOK |
-| `src/pc-filter.js` | Детерминированное извлечение CPU/GPU/RAM/SSD и жёсткие PC-фильтры |
-| `src/pc-mailer.js` | PC-письмо в формате `=== PC #N ===` |
-| `src/scraper.js` | Общий HTTP-клиент и DOM/JSON-LD-парсеры ленты и карточек |
-| `src/state.js` | Общие дедуп/PRICE_DROP/prune и фабрика независимых хранилищ; tmp + rename |
+| `src/pc-index.js` | Две страницы ленты → дедуп → пре-фильтр → карточки и спеки → находки или дневной дайджест |
+| `src/pc-config.js` | PC-конфигурация, лимиты цен, `PC_AM5_ONLY`, настройки дайджеста |
+| `src/pc-filter.js` | Детерминированное извлечение CPU/GPU/RAM/SSD, три тира и общие баны |
+| `src/pc-mailer.js` | Сортировка находок по тирам, обычное письмо, дайджест и Gmail-отправка |
+| `src/test-email.js` | Отдельная SMTP-проверка и тестовое письмо PC-радара |
+| `src/scraper.js` | HTTP-клиент и DOM/JSON-LD-парсеры ленты и карточек |
+| `src/state.js` | Дедуп, `PRICE_DROP`, prune, метаданные дайджеста/последней находки, tmp + rename |
 | `src/pricing.js` | `TOTAL_NOK = цена + 600 kr`, кроме явного `Gratis frakt` |
-| `data/seen_chairs.json` | Состояние только кресел |
 | `data/seen_pc.json` | Состояние только ПК |
 | `data/seen.json` | Исторический PC-файл старой версии; не читается и не перезаписывается |
 
-Прямые зависимости минимальны: `cheerio`, `dotenv`, `nodemailer`. Node.js 22+. Неиспользуемые `auditor.js`, `discord.js`, `active_deals.js` и связанные env удалены.
+Зависимости: `cheerio`, `dotenv`, `nodemailer`. Node.js 22+.
 
 ## Сеть и устойчивость
 
-- Таймаут каждого HTTP-запроса — 20 секунд.
-- Максимум 3 попытки; сетевые ошибки, таймауты, HTTP 429 и 5xx повторяются с backoff 2 → 4 → 8 секунд (между попытками используются первые две паузы, с небольшим jitter).
-- HTTP 403 и другие неповторяемые 4xx не ретраятся. Ошибка страницы/карточки логируется, объект пропускается, остальной прогон продолжается.
-- Между карточками сохранена пауза 1,5–3 секунды; PC дополнительно делает паузу между страницами ленты.
-- User-Agent — браузерный, Accept-Language — норвежский.
-- Ошибки парсинга/запроса одной карточки не меняют статус прогона. Карточка с ошибкой не регистрируется как обработанная и может быть повторена позже.
-- `CARDS_MAX=120` для кресел и `PC_CARDS_MAX=80` для ПК ограничивают длительность прогона.
+- Таймаут HTTP-запроса — 20 секунд, максимум 3 попытки.
+- Сетевые ошибки, таймауты, HTTP 429 и 5xx повторяются с backoff и jitter; 403 и другие неповторяемые 4xx не ретраятся.
+- Между карточками пауза 1,5–3 секунды; между страницами ленты также есть пауза.
+- Ошибка страницы или карточки логируется и не останавливает остальной прогон. Ошибочная карточка не регистрируется как обработанная.
+- `PC_CARDS_MAX=80` ограничивает длительность прогона.
 
-## FINN-PC-RADAR
+## Лента и общие правила
 
-### Лента и общие правила
-
-- Категория `product_category=2.93.3215.44`, `sort=PUBLISHED_DESC`, `price_to=16000`, ровно 2 страницы.
+- Категория `product_category=2.93.3215.44`, `sort=PUBLISHED_DESC`, `price_to=16000`, две страницы.
 - Цена обязательна. `TOTAL_NOK` включает 600 kr доставки, если нет явного `Gratis frakt`.
-- GPU обязателен. Сохраняются баны GTX, RTX 20xx/3050/3070/3070 Ti/4060/5050/5060, RTX 3060 8 GB, 4060 Ti/5060 Ti без подтверждённых 16 GB, RX 570/580/5700/6600 non-XT/7600 и явные 8 GB VRAM. RTX 3060 12 GB и 4060 Ti 16 GB допускаются.
-- Общие баны: HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware; `Ønskes kjøpt`, `kjøpes`, `utleie`, дефекты, запчасти, Apple, офисные/серверные ПК и `PARTS_ONLY`.
+- GPU обязателен. Явные 8 GB VRAM запрещены во всех тирах. Сохраняются баны слабых GTX/RTX, RTX 3060 8 GB, 4060/5060 без Ti, 4060 Ti/5060 Ti без подтверждённых 16 GB, RX 570/580/5700/6600 non-XT/7600.
+- GTX 1080 Ti и RTX 2080 Ti разрешены как 11 GB-модели; RTX 2070 Super/2080 Super и другие 8 GB RTX 20xx остаются запрещены.
+- Общие баны: HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware; объявления о покупке/аренде, дефекты, запчасти, Apple, офисные/серверные ПК и `PARTS_ONLY`.
 
-### Тир 1 — `AM5`
-
-Прежние строгие правила сохранены без изменений:
+## Тир 1 — `AM5`
 
 - Ryzen 7000/8000/9000; DDR5 32 или 64 GB в конфигурации 2×16 или 2×32.
 - Явные 16 GB, 2×8, одна или четыре планки отсекаются. Неизвестная RAM → `RAM: CHECK`; неизвестный комплект при известной ёмкости тоже требует проверки.
 - Основной итоговый потолок — **13 000 NOK**.
-- Коридор **13 001–16 000 NOK** только для `TOP_TIER`: RTX 4070 Ti / 4070 Ti Super / 4080 / 5070 Ti / RX 7900 XT / 7900 XTX / 9070 XT или CPU 7800X3D / 9800X3D. Все остальные фильтры обязательны.
+- Коридор **13 001–16 000 NOK** только для `TOP_TIER`: RTX 4070 Ti / 4070 Ti Super / 4080 / 5070 Ti / RX 7900 XT / 7900 XTX / 9070 XT или CPU 7800X3D / 9800X3D.
 
-### Тир 2 — `BEST_IN_BUDGET`
+## Тир 2 — `BEST_IN_BUDGET`
 
-Сильные не-AM5 конфигурации за те же деньги:
+- **CPU:** Ryzen 5600/5600X/5700X/5700X3D/5800X/5800X3D/5900X/5950X либо Intel Core i5/i7/i9 12-го поколения и новее, начиная с i5-12400. i7/i9 13/14 gen получают `FLAGS: INTEL_1314_CHECK`.
+- **GPU:** RTX 3060 с подтверждёнными 12 GB, GTX 1080 Ti, RTX 2080 Ti, RX 6600 XT/6700/6700 XT и выше, Intel Arc B580; более сильные модели допускаются после общего VRAM-фильтра.
+- **RAM:** минимум 16 GB, включая 2×8; DDR4 допускается. Неизвестная RAM → `RAM: CHECK`.
+- **Цена:** итог **≤ 13 000 NOK**.
 
-- **CPU:** Ryzen 5600/5600X/5700X/5700X3D/5800X/5800X3D/5900X/5950X либо Intel Core i5/i7/i9 12-го поколения и новее, начиная с i5-12400. i7/i9 13/14 gen не отсекаются, а получают `FLAGS: INTEL_1314_CHECK`.
-- **GPU:** минимум RTX 3060 с подтверждёнными 12 GB / RX 6600 XT / RX 6700 / Intel Arc B580; более сильные модели допускаются после общего VRAM-фильтра.
-- **RAM:** минимум 16 GB, включая 2×8; DDR4 допускается. Неизвестная RAM не режется и получает `RAM: CHECK`.
-- **Цена:** только итог **≤ 13 000 NOK**. Коридора 13–16k у этого тира нет.
-- `PC_AM5_ONLY=true` полностью отключает тир 2 и возвращает строгий AM5-only режим. В workflow флаг не задаётся, поэтому по умолчанию оба тира активны.
+## Тир 3 — `VALUE`
 
-### PC-письмо
+- **CPU:** любые Ryzen 3000/5000 серий, включая 3600/3700X/3900X; Intel Core i5/i7/i9 10/11 gen, начиная с i5-10400. Модели Ryzen 5000 из списка тира 2 сохраняют более высокий `BEST_IN_BUDGET`.
+- **GPU:** те же допустимые модели, что у `BEST_IN_BUDGET`, включая GTX 1080 Ti и RTX 2080 Ti. Общий запрет 8 GB VRAM не снят.
+- **RAM:** минимум 16 GB; неизвестная RAM → `RAM: CHECK`.
+- **Цена:** итог **≤ 11 000 NOK**, жёстко.
+- `PC_AM5_ONLY=true` отключает оба не-AM5 тира.
 
-Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM` (Europe/Oslo). Ноль кандидатов — письмо не отправляется.
+## Письма и иерархия
 
-Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER: AM5 | BEST_IN_BUDGET`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS` (CPU/GPU/RAM/SSD, неизвестное `[?]`), `FLAGS` (`RAM: CHECK`, `TOP_TIER`, `INTEL_1314_CHECK`), `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr. Лог содержит отдельные счётчики `AM5` и `BEST_IN_BUDGET`.
+Обычная тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM` (Europe/Oslo). Находки сортируются: **AM5 → BEST_IN_BUDGET → VALUE**.
 
-## FINN-CHAIR-RADAR
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. `PRICE_DROP old->new` требует снижения минимум на 500 kr. Лог содержит счётчики всех трёх тиров.
 
-Прежние фильтры сохранены:
+### Дневной дайджест «радар жив»
 
-- Категория `2.78.5196.215`, 3 свежие страницы до 5000 kr плюс брендовые проходы Kinnarps, HÅG, Savo, RH Logic, Herman Miller, Steelcase, Malmstolen.
-- Whitelist: Kinnarps, RH, HÅG (включая Capisco), Savo, Herman Miller, Steelcase, Malmstolen, Vitra, Martela, KAB, Flokk, Giroflex, Interstuhl, Sedus, Haworth, Humanscale. Бюджетные IKEA Järvfjället/Matchspel/Gruppspel, Sihoo и Svive Nord Prestige — только до 2500 kr.
-- Авто-баны игровых/неподходящих кресел, сломанных лотов, запчастей, объявлений о покупке/аренде, явного отсутствия подлокотников/подголовника.
-- География: Nordland/индексы 8000–8999 или признаки отправки/Fiks ferdig; явный самовывоз вне региона отсекается.
-- Повторный отчёт при снижении цены минимум на 200 kr. «Gis bort» без цены допускается как новый лот.
-- Добавлен точечный `PARTS_ONLY`: например, `Armlener til håg stol` больше не принимается за кресло.
-
-Письмо: `[FINN-CHAIR-RADAR] Новые кресла (N шт.) — YYYY-MM-DD HH:MM`; ноль кандидатов — не отправляется.
+- Если кандидатов нет, дата Europe/Oslo отличается от `state.lastDigestDate` и час Oslo ≥ `DIGEST_HOUR`, отправляется `[FINN-PC-RADAR] Дневной дайджест — YYYY-MM-DD`.
+- Дайджест содержит число уникальных лотов за прогон, `NEW`, `PRICE_DROP`, топ-5 причин пре-/пост-фильтра с количеством, размер состояния и `lastFindAt`, если оно записано.
+- После успешной отправки дайджеста записывается `lastDigestDate`. При успешной обычной отправке также записываются `lastDigestDate` и `lastFindAt`.
+- `DAILY_DIGEST=true` по умолчанию; `DIGEST_HOUR=20` по умолчанию.
+- Dry-run ничего не отправляет и не записывает; `lastDigestDate` и `lastFindAt` не изменяются.
 
 ## Дедупликация и состояние
 
-1. В начале загружается только файл своего радара; записи старше 60 дней удаляются в памяти.
-2. Лоты дедуплицируются по `finn_code`. Неизвестный код → `NEW`; известный без достаточного снижения → `SKIP_SAME_PRICE`; снижение ≥ порога → `PRICE_DROP`.
-3. Все успешно скачанные карточки регистрируются, включая отсеянные пост-фильтром. Ошибочные карточки не регистрируются.
+1. Записи старше 60 дней удаляются в памяти; лоты дедуплицируются по `finn_code`.
+2. Неизвестный код → `NEW`; известный без достаточного снижения → `SKIP_SAME_PRICE`; снижение ≥ 500 kr → `PRICE_DROP`.
+3. Все успешно скачанные карточки регистрируются, включая отсеянные пост-фильтром.
 4. Запись атомарная: временный файл с PID + `rename`; временный файл очищается при ошибке.
 5. Битый JSON в обычном режиме сохраняется в `.corrupt-<timestamp>` перед пересозданием. В dry-run ничего не переименовывается.
-6. Каждый workflow коммитит только свой файл. Существующие `seen.json` и `seen_chairs.json` не сбрасывались.
+6. Workflow коммитит только `data/seen_pc.json`; существующее состояние не сбрасывается.
 
 ## Env
 
-| Имя | Дефолт | Область / назначение |
+| Имя | Дефолт | Назначение |
 |---|---|---|
-| `GMAIL_USER` | — | Оба; Gmail-отправитель, секрет |
-| `GMAIL_APP_PASSWORD` | — | Оба; App Password, секрет |
-| `TARGET_EMAIL` | `taran.v.kross@gmail.com` в Actions Secrets | Оба; актуальный получатель, секрет |
-| `ENABLE_EMAIL` | `false`; в Actions `true` | Оба; разрешение отправки |
-| `DRY_RUN` | `false` | Оба; без письма и записи состояния |
-| `FINN_CATEGORY_CODE` | `2.78.5196.215` | Кресла |
-| `FINN_MAX_PRICE` | `5000` | Кресла, цена ленты и жёсткий предел |
-| `PRICE_DROP_THRESHOLD` | `200` | Кресла |
-| `LISTING_PAGES` | `3` | Кресла |
-| `MAX_SEEN_AGE_DAYS` | `60` | Кресла |
-| `CARDS_MAX` | `120` | Кресла |
-| `PC_FINN_CATEGORY_CODE` | `2.93.3215.44` | ПК |
-| `PC_FINN_MAX_PRICE` | `16000` | ПК, цена ленты |
-| `PC_TARGET_MAX_TOTAL` | `13000` | ПК, обычный итоговый потолок |
-| `PC_PRICE_HARD_MAX_TOTAL` | `16000` | ПК, абсолютный итоговый предел |
-| `PC_PRICE_DROP_THRESHOLD` | `500` | ПК |
-| `PC_MAX_SEEN_AGE_DAYS` | `60` | ПК |
-| `PC_CARDS_MAX` | `80` | ПК |
-| `PC_AM5_ONLY` | `false` | ПК; `true` отключает BEST_IN_BUDGET |
+| `GMAIL_USER` | — | Gmail-отправитель, секрет |
+| `GMAIL_APP_PASSWORD` | — | App Password, секрет |
+| `TARGET_EMAIL` | `taran.v.kross@gmail.com` в Actions Secrets | Получатель, секрет |
+| `ENABLE_EMAIL` | `false`; в Actions `true` | Разрешение отправки |
+| `DRY_RUN` | `false` | Без письма и записи состояния |
+| `DAILY_DIGEST` | `true` | Вечерний дайджест при нуле кандидатов |
+| `DIGEST_HOUR` | `20` | Минимальный час Europe/Oslo, 0–23 |
+| `PC_FINN_CATEGORY_CODE` | `2.93.3215.44` | Категория ПК |
+| `PC_FINN_MAX_PRICE` | `16000` | Цена ленты |
+| `PC_TARGET_MAX_TOTAL` | `13000` | Потолок AM5/BEST_IN_BUDGET |
+| `PC_VALUE_MAX_TOTAL` | `11000` | Жёсткий потолок VALUE |
+| `PC_PRICE_HARD_MAX_TOTAL` | `16000` | Абсолютный итоговый предел |
+| `PC_PRICE_DROP_THRESHOLD` | `500` | Порог снижения цены |
+| `PC_MAX_SEEN_AGE_DAYS` | `60` | Срок хранения записей |
+| `PC_CARDS_MAX` | `80` | Лимит карточек |
+| `PC_AM5_ONLY` | `false` | `true` отключает BEST_IN_BUDGET и VALUE |
 
-Нужны только три Actions Secrets: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL`. Получатель обновлён владельцем на `taran.v.kross@gmail.com`; остальные значения не читались и не изменялись. Необязательные `vars` кресел сохранены. PC-параметры имеют безопасные дефолты и могут задаваться env при локальном запуске.
+Нужны только три Actions Secrets: `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `TARGET_EMAIL`. Их значения не читались и не изменялись.
 
 ## GitHub Actions
 
-| Workflow | Файл | Cron UTC | Состояние |
-|---|---|---|---|
-| Кресла | `.github/workflows/finn-chair-radar.yml` | `9,39 * * * *` | `data/seen_chairs.json` |
-| ПК | `.github/workflows/finn-pc-radar.yml` | `19,49 * * * *` | `data/seen_pc.json` |
+Единственный workflow: `.github/workflows/finn-pc-radar.yml`, cron `19,49 * * * *`, Node 22, `npm ci`, `contents: write`, `timeout-minutes: 15`.
 
-Оба имеют `workflow_dispatch` с boolean `dry_run=false`, `timeout-minutes: 15`, Node 22, `npm ci` и `contents: write`. Общая concurrency-группа `finn-radars-main` не даёт двум прогонам одновременно менять main; отмена уже идущего прогона выключена. Auto-commit выполняется штатным Git с `pull --rebase` перед push и пропускается при `dry_run=true`. Это исправляет обнаруженный при боевой проверке non-fast-forward при одновременном обновлении разных JSON.
+`workflow_dispatch` поддерживает boolean `dry_run=false` и `test_email=false`. При `test_email=true` выполняется только `node src/test-email.js`; основной PC-шаг и auto-commit пропускаются. Concurrency-группа `finn-pc-radar-main` не отменяет уже идущий прогон. Auto-commit использует `pull --rebase` и пропускается при dry-run.
 
-## Dry-run
+## Проверки
 
 ```bash
 npm ci
-DRY_RUN=true node src/index.js
+node --check src/pc-index.js
 DRY_RUN=true node src/pc-index.js
 ```
 
-Секреты для dry-run не нужны. При кандидатах письмо печатается в лог, но не отправляется; JSON-состояния не записываются. В Actions: Run workflow → выбрать `dry_run=true`.
-
-## Исправления этого аудита
-
-- Возвращён второй PC-радар с новыми жёсткими фильтрами, отдельным состоянием, письмом и workflow.
-- **Критично:** раньше dry-run вызывал `saveState` до почты и в `finally`; теперь оба радара строго read-only.
-- **Критично:** старый HTTP-клиент ретраил 403/другие 4xx и делал до 5 попыток по 30 секунд; теперь 3 попытки по 20 секунд только для сети/429/5xx.
-- Состояние обобщено без смешивания файлов; добавлены валидация, уникальный tmp и очистка tmp после ошибки.
-- `classify` защищён от некорректной/null цены.
-- Счётчики причин пре-/пост-фильтра выводятся всегда, включая пустой PC post-filter.
-- Удалены мёртвые Gemini/Discord/active-deals модули и их конфигурация.
-- Nodemailer обновлён до 11.x; lockfile синхронизирован, `npm ci` проходит.
-- Исправлен ложный кандидат кресел с отдельными подлокотниками.
-- Workflow кресел переименован в `finn-chair-radar.yml`, оба получили dry-run input и изолированные auto-commit.
-
-Примечание по зависимостям: `npm audit` на момент проверки сообщает об advisory в транзитивных пакетах Cheerio 1.2.0 (`css-what`, `domutils`, `parse5`). Совместимого исправленного релиза Cheerio 1.x нет; принудительные major-overrides ломали парсер и были откачены. Парсер обрабатывает только HTML Finn, без пользовательских CSS-селекторов; обновить следует после выхода совместимого исправления.
+Детерминированные тесты покрывают VALUE с Ryzen 3600 + GTX 1080 Ti + 16 GB ≤ 11k, запрет RTX 3060 8 GB, потолок 11k, BEST_IN_BUDGET с GTX 1080 Ti ≤ 13k, Intel 10 gen, запрет RTX 2080 Super, неизвестную RAM, условия дайджеста и порядок тиров в письме.
