@@ -49,7 +49,6 @@ export function buildPcDigest({ date, viewed, newCount, priceDropCount, rejectio
 function buildLotBlock(candidate, index) {
   const specs = candidate.specs || {};
   const flags = [
-    candidate.ramCheck ? 'RAM: CHECK' : null,
     candidate.topTier && candidate.total > 13000 ? 'TOP_TIER' : null,
     candidate.intel1314Check ? 'INTEL_1314_CHECK' : null,
   ].filter(Boolean);
