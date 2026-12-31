@@ -74,47 +74,35 @@ function extractGpu(text) {
   };
 }
 
-function hasVramNear(text, gpu, size) {
-  const near = text
-    .slice(Math.max(0, gpu.index - 12), Math.min(text.length, gpu.end + 24))
-    .replace(/\b[124]\s*[x×]\s*\d+\s*gb\b/gi, '')
-    .replace(/\b\d+\s*gb\s*(?:ram|ddr[45]|minne)\b/gi, '');
-  return new RegExp(`\\b${size}\\s*gb\\b`, 'i').test(near);
-}
+const ALLOWED_AMD_GPUS = new Set([
+  '6700 XT', '6750 XT', '6800', '6800 XT', '6900 XT', '6950 XT',
+  '7700 XT', '7800 XT', '7900 XT', '7900 XTX',
+  '9060 XT', '9070', '9070 XT',
+]);
 
-function bannedGpu(text, gpu) {
+/** Единая планка производительности для всех тиров: не слабее RTX 3060 Ti. */
+function gpuRejection(gpu) {
   if (!gpu) return 'GPU_MISSING';
-  if (gpu.arc && gpu.model !== 'B580') return 'GPU_BELOW_BUDGET_MIN';
-  if (gpu.nvidia === 'GTX' && !(gpu.model === '1080' && /ti/i.test(gpu.suffix))) return 'GPU_8GB_OR_WEAK';
-  if (gpu.amd && (/^(?:570|580|5700|7600)$/.test(gpu.model) || (gpu.model === '6600' && !/xt/i.test(gpu.suffix)))) return 'GPU_8GB_OR_WEAK';
-  if (gpu.nvidia === 'RTX') {
-    if (/^20\d\d$/.test(gpu.model) && !(gpu.model === '2080' && /ti/i.test(gpu.suffix))) return 'GPU_8GB_OR_WEAK';
-    if (/^(?:3050|3070|5050)$/.test(gpu.model)) return 'GPU_8GB_OR_WEAK';
-    if (/^(?:4060|5060)$/.test(gpu.model) && !/ti/i.test(gpu.suffix)) return 'GPU_8GB_OR_WEAK';
-    if (gpu.model === '3060' && hasVramNear(text, gpu, 8)) return 'GPU_8GB_OR_WEAK';
-    if (/^(?:4060|5060)$/.test(gpu.model) && /ti/i.test(gpu.suffix)) {
-      if (hasVramNear(text, gpu, 8)) return 'GPU_8GB_OR_WEAK';
-      if (!hasVramNear(text, gpu, 16)) return 'GPU_VRAM_NOT_CONFIRMED_16GB';
-    }
+  if (gpu.arc) return /^(?:B570|B580)$/.test(gpu.model) ? null : 'GPU_BELOW_3060_TI';
+  if (gpu.amd) {
+    const key = `${gpu.model} ${gpu.suffix || ''}`.trim().toUpperCase();
+    return ALLOWED_AMD_GPUS.has(key) ? null : 'GPU_BELOW_3060_TI';
   }
-  if (hasVramNear(text, gpu, 8)) return 'GPU_8GB_OR_WEAK';
-  return null;
-}
+  if (gpu.nvidia !== 'RTX') return 'GPU_BELOW_3060_TI';
 
-function budgetGpuRejection(text, gpu) {
-  if (gpu.arc) return gpu.model === 'B580' ? null : 'GPU_BELOW_BUDGET_MIN';
-  if (gpu.amd) return Number(gpu.model) >= 6600 ? null : 'GPU_BELOW_BUDGET_MIN';
-  if (gpu.nvidia === 'GTX') return gpu.model === '1080' && /ti/i.test(gpu.suffix) ? null : 'GPU_BELOW_BUDGET_MIN';
-  if (gpu.nvidia !== 'RTX') return 'GPU_BELOW_BUDGET_MIN';
   const model = Number(gpu.model);
-  if (model === 2080 && /ti/i.test(gpu.suffix)) return null;
-  if (model === 3060 && !/ti/i.test(gpu.suffix) && !hasVramNear(text, gpu, 12)) return 'GPU_VRAM_NOT_CONFIRMED_12GB';
-  return model >= 3060 ? null : 'GPU_BELOW_BUDGET_MIN';
+  const suffix = (gpu.suffix || '').toLowerCase();
+  if (gpu.model === '2080' && suffix === 'ti') return null;
+  if (gpu.model === '3060' && suffix === 'ti') return null;
+  if (/^(?:3070|3080|3090)$/.test(gpu.model) && (suffix === '' || suffix === 'ti')) return null;
+  if (/^40\d\d$/.test(gpu.model) && model >= 4060) return null;
+  if (/^50\d\d$/.test(gpu.model) && model >= 5060) return null;
+  return 'GPU_BELOW_3060_TI';
 }
 
 /** Извлечь RAM, не путая системную память с VRAM видеокарты. */
 function extractRam(text) {
-  const gpuWithVram = new RegExp(`${GPU_RE.source}\\s*(?:8|12|16|24)\\s*gb`, 'i');
+  const gpuWithVram = new RegExp(`(?:${GPU_RE.source})\\s*(?:8|12|16|24)\\s*gb`, 'i');
   let cleaned = text.replace(gpuWithVram, ' ').replace(GPU_RE, ' ').replace(new RegExp(`${ARC_GPU_RE.source}\\s*(?:8|12|16|24)\\s*gb`, 'i'), ' ');
   const kits = [];
   const kitRe = /\b([124])\s*[x×]\s*(8|16|32)\s*gb\b/gi;
@@ -187,7 +175,7 @@ export function pcPostfilter(ad, lot, cfg) {
   const cpu = am5Cpu || budgetCpu.name;
 
   const gpu = extractGpu(text);
-  const gpuReason = bannedGpu(text, gpu) || (tier !== 'AM5' ? budgetGpuRejection(text, gpu) : null);
+  const gpuReason = gpuRejection(gpu);
   if (gpuReason) return reject(false, gpuReason);
 
   const ram = extractRam(text);
