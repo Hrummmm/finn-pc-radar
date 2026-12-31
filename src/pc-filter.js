@@ -2,18 +2,21 @@ import { computeTotal } from './pricing.js';
 
 const APPLE = /\bapple\b|\bimac\b|\bmac\s?(?:mini|studio|pro)\b|\bmacbook\b/i;
 const OFFICE = /thinkcentre|thinkstation|elitedesk|prodesk|optiplex|\bworkstation\b|arbeidsstasjon|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|\bxeon\b|\bquadro\b/i;
-const OEM = /\bhp\s*(?:omen|pavilion|victus)\b|\bomen\b|\bvictus\b|\bmsi\s*(?:mag\s*)?infinite\b|\bacer\s*(?:predator|nitro)\b|\bpredator\b|\blenovo\s*(?:legion|loq)\b|\blegion\b|\bloq\b|\bdell\b|\balienware\b/i;
+const OEM = /\bhp\s*(?:omen|pavilion|victus)\b|\bomen\b|\bvictus\b|\bmsi\s*(?:mag\s*)?infinite\b|\bacer\s*(?:predator|nitro)\b|\bpredator\b|\blenovo\s*(?:legion|loq)\b|\blegion\b|\bloq\b|\bdell\b|\balienware\b|\bcepter\b|\bgreencom\b/i;
 const NOT_FOR_SALE = /[øo]nskes\s*kj[øo]pt|\bkj[øo]pes\b|\butleie\b|\bdefekt\w*\b|[øo]delag\w*|\breservedeler\b|\brepobjekt\b/i;
-const MISSING_COMPONENT = /(?:\b(?:uten|mangler|without|no)\s+(?:[\w/+&-]+\s+){0,3}?(?:ram|minne|memory|ssd|harddisk|hard\s*disk|lagring|storage|cpu|prosessor|processor)\b)|(?:(?:^|[^\p{L}\p{N}_])без\s+(?:[\w/+&-]+\s+){0,2}(?:озу|оперативной\s+памяти|ssd|накопителя|процессора)(?=$|[^\p{L}\p{N}_]))/iu;
+const MISSING_COMPONENT = /(?:\b(?:uten|mangler|without|no)\s+(?:[\w/+&-]+\s+){0,3}?(?:ram|minne|memory|ssd|harddisk|hard\s*disk|lagring|storage|cpu|prosessor|processor|gpu|skjermkort|videokort|graphics\s*card)\b)|(?:(?:^|[^\p{L}\p{N}_])без\s+(?:[\w/+&-]+\s+){0,2}(?:озу|оперативной\s+памяти|ssd|накопителя|процессора|видеокарты)(?=$|[^\p{L}\p{N}_]))/iu;
+const GPU_NEGATIVE_CONTEXT = /\bbrukt\s+med\b|\bbrukt\b[^.!?\n]*\bkombinasjon\s+med\b|\btidligere\b|\buten\b|\bmangler\b|\bf[øo]lger\s+ikke\s+med\b|\bikke\s+inkludert\b|\bsolgt\s+separat\b|\boppgradert\s+fra\b|\bkan\s+bruke\b|\bst[øo]tter\b/i;
+const CHEAP_PLATFORM = /\b(?:a520m?|h610m?)\b/i;
+const WEAK_PSU = /\binter[-\s]?tech\s+argus\b|\bkolink\s+core\b|\baerocool\s+kcas\b|\bfsp\s+hexa\b|\bchieftec\s+smart\b/i;
 const PARTS = /skjermkort|graphics\s*card|videokort|\bgpu\b|\bmonitor\b|\bskjerm\b|\bkabinett\b|\bpc\s*case\b|\bhovedkort\b|\bmotherboard\b|\bprosessor\b|\bcpu\b|\bram\b|\bssd\b|\bstr[øo]mforsyning\b|\bpsu\b/i;
 const PC_WORD = /\bpc\b|datamaskin|stasjon[æa]r|station[æa]r|gaming\s*(?:pc|computer)|desktop\s*(?:pc|computer)|komplett/i;
 const INTEL = /\bintel\b|\bcore\s*i[3579][-\s]?\d|\b\d{4,5}\s*(?:k|kf|f)\b/i;
 const AM4 = /\bam4\b|\bryzen\s*(?:[3579]\s*)?[1-5]\d{3}[a-z0-9]*\b/i;
-const CPU_RE = /\bryzen\s*(?:[3579]\s*)?([789]\d{3}(?:\s*x3d|\s*x|\s*g)?)\b/i;
-const AM4_CPU_RE = /\bryzen\s*(?:[3579]\s*)?(5600x?|5700x3d|5700x|5800x3d|5800x|5900x|5950x)\b/i;
-const VALUE_AMD_CPU_RE = /\bryzen\s*(?:[3579]\s*)?([35]\d{3}[a-z0-9]*)\b/i;
+const CPU_RE = /\bryzen\s*(?:[3579]\s*)?([789]\d{3}(?:\s*x3d|\s*x|\s*g|\s*f)?)\b/i;
+const AM4_CPU_RE = /\bryzen\s*(?:[3579]\s*)?(5700x3d|5700x|5800x3d|5800x|5900x|5950x)\b/i;
 const INTEL_CPU_RE = /\b(?:intel\s*)?(?:core\s*)?(i[579])[-\s]*(\d{5})(k|kf|f|t)?\b/i;
-const GPU_RE = /\b(rtx|gtx)\s*(\d{3,4})(?:\s*(ti|super))?(?:\s*(ti|super))?\b|\b(?:radeon\s*)?rx\s*(\d{4})(?:\s*(xtx|xt))?\b/i;
+const CORE_ULTRA_CPU_RE = /\bcore\s+ultra\s+([579])\s*[-\s]*(\d{3})(k|kf|f|t)?\b/i;
+const GPU_RE = /\b(rtx|gtx)\s*(\d{3,4})(?:\s*(ti|super))?(?:\s*(ti|super))?\b|\b(?:radeon\s*)?rx\s*(\d{4})(?:\s*(xtx|xt|gre))?\b/i;
 const ARC_GPU_RE = /\b(?:intel\s*)?arc\s+(b\d{3})\b/i;
 
 function compact(value) {
@@ -31,29 +34,36 @@ function isPartsOnly(title) {
 function extractCpu(text) {
   const m = CPU_RE.exec(text);
   if (!m) return null;
-  return compact(m[0]).replace(/\s+(x3d|x|g)\b/i, (_, suffix) => suffix.toUpperCase());
+  return compact(m[0]).replace(/\s+(x3d|x|g|f)\b/i, (_, suffix) => suffix.toUpperCase());
 }
 
 function extractBudgetCpu(text) {
   const am4 = AM4_CPU_RE.exec(text);
   if (am4) return { name: compact(am4[0]).replace(/\s+(x3d|x)\b/i, (_, s) => s.toUpperCase()), intel1314Check: false, tier: 'BEST_IN_BUDGET' };
 
-  const intel = INTEL_CPU_RE.exec(text);
-  if (intel) {
-    const series = intel[1].toLowerCase();
-    const model = Number(intel[2]);
-    const generation = Math.floor(model / 1000);
-    if (generation < 10 || (series === 'i5' && generation === 10 && model < 10400) || (series === 'i5' && generation === 12 && model < 12400)) return null;
-    return {
-      name: compact(intel[0]).replace(/[-\s]+/g, ' ').replace(/\b(i[579])\s+(\d{5})\s*(k|kf|f|t)?\b/i, (_, s, n, suffix) => `${s.toUpperCase()}-${n}${suffix ? suffix.toUpperCase() : ''}`),
-      intel1314Check: (generation === 13 || generation === 14) && (series === 'i7' || series === 'i9'),
-      tier: generation >= 12 ? 'BEST_IN_BUDGET' : 'VALUE',
-    };
+  const ultra = CORE_ULTRA_CPU_RE.exec(text);
+  if (ultra) {
+    const model = Number(ultra[2]);
+    const suffix = (ultra[3] || '').toLowerCase();
+    if (model < 245 || !['k', 'kf'].includes(suffix)) return null;
+    return { name: compact(ultra[0]).toUpperCase().replace(/\s+/g, ' '), intel1314Check: false, tier: 'BEST_IN_BUDGET' };
   }
 
-  const valueAmd = VALUE_AMD_CPU_RE.exec(text);
-  if (!valueAmd) return null;
-  return { name: compact(valueAmd[0]).toUpperCase(), intel1314Check: false, tier: 'VALUE' };
+  const intel = INTEL_CPU_RE.exec(text);
+  if (!intel) return null;
+  const series = intel[1].toLowerCase();
+  const model = Number(intel[2]);
+  const generation = Math.floor(model / 1000);
+  const suffix = (intel[3] || '').toLowerCase();
+  const allowed = series === 'i5'
+    ? generation >= 13 && model >= 13600 && ['k', 'kf'].includes(suffix)
+    : generation >= 12 && model >= (series === 'i7' ? 12700 : 12900);
+  if (!allowed) return null;
+  return {
+    name: compact(intel[0]).replace(/[-\s]+/g, ' ').replace(/\b(i[579])\s+(\d{5})\s*(k|kf|f|t)?\b/i, (_, s, n, cpuSuffix) => `${s.toUpperCase()}-${n}${cpuSuffix ? cpuSuffix.toUpperCase() : ''}`),
+    intel1314Check: (generation === 13 || generation === 14) && (series === 'i7' || series === 'i9'),
+    tier: 'BEST_IN_BUDGET',
+  };
 }
 
 function extractGpu(text) {
@@ -71,7 +81,7 @@ function extractGpu(text) {
     model: m[2] || m[5] || '',
     amd: Boolean(m[5]),
     arc: false,
-    suffix: m[3] || m[4] || m[6] || '',
+    suffix: m[5] ? m[6] || '' : [m[3], m[4]].filter(Boolean).join(' '),
   };
 }
 
@@ -83,37 +93,49 @@ function hasVramNear(text, gpu, size) {
   return new RegExp(`\\b${size}\\s*gb\\b`, 'i').test(near);
 }
 
-function isAiReady(text, gpu) {
-  if (gpu.nvidia !== 'RTX') return false;
+function aiClassification(text, gpu) {
+  if (gpu.nvidia !== 'RTX') return 'NO';
   const suffix = (gpu.suffix || '').toLowerCase();
-  if (gpu.model === '3090') return suffix === '';
-  return /^(?:4060|5060)$/.test(gpu.model) && suffix === 'ti' && hasVramNear(text, gpu, 16);
+  if (/^(?:3090|4080|4090)$/.test(gpu.model)) return 'READY';
+  if (gpu.model === '5070' && suffix === 'ti') return 'READY';
+  if (gpu.model === '4070' && suffix === 'ti super') return 'READY';
+  if (/^(?:4060|5060)$/.test(gpu.model) && suffix === 'ti') return hasVramNear(text, gpu, 16) ? 'READY' : 'NO';
+  if (gpu.model === '3080') {
+    if (suffix === 'ti') return 'OK';
+    if (suffix === '' && hasVramNear(text, gpu, 12)) return 'OK';
+  }
+  if (gpu.model === '4070' && ['', 'super', 'ti'].includes(suffix)) return 'OK';
+  if (gpu.model === '5070' && suffix === '') return 'OK';
+  return 'NO';
 }
 
 const ALLOWED_AMD_GPUS = new Set([
-  '6700 XT', '6750 XT', '6800', '6800 XT', '6900 XT', '6950 XT',
-  '7700 XT', '7800 XT', '7900 XT', '7900 XTX',
-  '9060 XT', '9070', '9070 XT',
+  '6800', '6800 XT', '6900 XT', '6950 XT',
+  '7800 XT', '7900 GRE', '7900 XT', '7900 XTX',
+  '9070', '9070 XT',
 ]);
 
-/** Единая планка производительности для всех тиров: не слабее RTX 3060 Ti. */
-function gpuRejection(gpu) {
+/** NVIDIA проходит только с подтверждёнными 12+ GB; AMD — из allowlist 12–16+ GB. */
+function gpuRejection(text, gpu) {
   if (!gpu) return 'GPU_MISSING';
-  if (gpu.arc) return /^(?:B570|B580)$/.test(gpu.model) ? null : 'GPU_BELOW_3060_TI';
+  if (gpu.arc) return 'GPU_UNSUPPORTED';
   if (gpu.amd) {
     const key = `${gpu.model} ${gpu.suffix || ''}`.trim().toUpperCase();
-    return ALLOWED_AMD_GPUS.has(key) ? null : 'GPU_BELOW_3060_TI';
+    return ALLOWED_AMD_GPUS.has(key) ? null : 'GPU_BELOW_12GB';
   }
-  if (gpu.nvidia !== 'RTX') return 'GPU_BELOW_3060_TI';
+  if (gpu.nvidia !== 'RTX') return 'GPU_8GB';
+  if (aiClassification(text, gpu) !== 'NO') return null;
+  if (gpu.model === '3080' && !(gpu.suffix || '').toLowerCase().includes('ti')) {
+    return hasVramNear(text, gpu, 10) ? 'GPU_8GB' : 'GPU_VRAM_NOT_CONFIRMED_12GB';
+  }
+  return 'GPU_8GB';
+}
 
-  const model = Number(gpu.model);
-  const suffix = (gpu.suffix || '').toLowerCase();
-  if (gpu.model === '2080' && suffix === 'ti') return null;
-  if (gpu.model === '3060' && suffix === 'ti') return null;
-  if (/^(?:3070|3080|3090)$/.test(gpu.model) && (suffix === '' || suffix === 'ti')) return null;
-  if (/^40\d\d$/.test(gpu.model) && model >= 4060) return null;
-  if (/^50\d\d$/.test(gpu.model) && model >= 5060) return null;
-  return 'GPU_BELOW_3060_TI';
+function gpuContextText(text) {
+  return text.split(/[\n.!?]+/).filter((sentence) => {
+    const hasGpu = GPU_RE.test(sentence) || ARC_GPU_RE.test(sentence);
+    return !hasGpu || !GPU_NEGATIVE_CONTEXT.test(sentence);
+  }).join('\n');
 }
 
 /** Извлечь RAM, не путая системную память с VRAM видеокарты. */
@@ -142,22 +164,21 @@ function ramRejection(ram, allow16 = false) {
   return null;
 }
 
-function isTop16Cpu(cpu) {
-  if (/\bryzen\s*(?:[3579]\s*)?(?:5800x3d|5800x|5900x|5950x|7700|7800x3d|9700x|9800x3d)\b/i.test(cpu || '')) return true;
-  const intel = /\bi([79])[-\s]*(\d{5})(?:k|kf|f|t)?\b/i.exec(cpu || '');
-  return Boolean(intel) && Math.floor(Number(intel[2]) / 1000) >= 12;
+function isTop16Cpu(am5Cpu, budgetCpu) {
+  return Boolean(am5Cpu || budgetCpu);
 }
 
 function isTop16Gpu(text, gpu) {
   const model = Number(gpu.model);
   const suffix = (gpu.suffix || '').toLowerCase();
   if (gpu.nvidia === 'RTX') {
-    if (/^(?:3080|3090)$/.test(gpu.model) && (suffix === '' || suffix === 'ti')) return true;
+    if (gpu.model === '3080') return suffix === 'ti' || (suffix === '' && hasVramNear(text, gpu, 12));
+    if (gpu.model === '3090') return true;
     if (/^40\d\d$/.test(gpu.model) && model >= 4070) return true;
     if (/^50\d\d$/.test(gpu.model) && model >= 5070) return true;
     return gpu.model === '5060' && suffix === 'ti' && hasVramNear(text, gpu, 16);
   }
-  if (gpu.amd) return /^(?:7800\s*xt|7900\s*xt|7900\s*xtx|9070|9070\s*xt)$/i.test(`${gpu.model} ${gpu.suffix || ''}`.trim());
+  if (gpu.amd) return /^(?:7800\s*xt|7900\s*gre|7900\s*xt|7900\s*xtx|9070|9070\s*xt)$/i.test(`${gpu.model} ${gpu.suffix || ''}`.trim());
   return false;
 }
 
@@ -201,24 +222,26 @@ export function pcPostfilter(ad, lot, cfg) {
   if (isPartsOnly(ad.title || lot.title || '')) return reject(false, 'PARTS_ONLY');
 
   if (MISSING_COMPONENT.test(text)) return reject(false, 'MISSING_COMPONENT');
+  if (WEAK_PSU.test(text)) return reject(false, 'WEAK_PSU');
 
   const am5Cpu = extractCpu(text);
   if (am5Cpu && (INTEL.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   const budgetCpu = am5Cpu ? null : extractBudgetCpu(text);
-  if (!am5Cpu && !budgetCpu && (INTEL.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
+  if (!am5Cpu && !budgetCpu && (INTEL.test(text) || CORE_ULTRA_CPU_RE.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   if (!am5Cpu && cfg.am5Only) return reject(false, 'CPU_NOT_AM5');
   // Неизвестный CPU не повышаем до AM5/BEST: применяем консервативный лимит VALUE.
   const tier = am5Cpu ? 'AM5' : budgetCpu?.tier || 'VALUE';
   const cpuCheck = !am5Cpu && !budgetCpu;
   const cpu = am5Cpu || budgetCpu?.name || '[?]';
 
-  const gpu = extractGpu(text);
-  const gpuReason = gpuRejection(gpu);
+  const gpuText = gpuContextText(text);
+  const gpu = extractGpu(gpuText);
+  const gpuReason = gpuRejection(gpuText, gpu);
   if (gpuReason) return reject(false, gpuReason);
 
   const ram = extractRam(text);
   const ssd = extractSsd(text);
-  const upgradeRam = !ram.unknown && ram.total === 16 && !cpuCheck && Boolean(ssd) && isTop16Cpu(cpu) && isTop16Gpu(text, gpu);
+  const upgradeRam = !ram.unknown && ram.total === 16 && !cpuCheck && Boolean(ssd) && isTop16Cpu(am5Cpu, budgetCpu) && isTop16Gpu(gpuText, gpu);
   if (!ram.unknown && ram.total < 32 && !upgradeRam) return reject(false, 'RAM_BELOW_32');
   if (!ram.unknown && tier === 'AM5') {
     const ramReason = ramRejection(ram, upgradeRam);
@@ -229,12 +252,16 @@ export function pcPostfilter(ad, lot, cfg) {
   if (!Number.isFinite(price)) return reject(false, 'NO_PRICE');
   const total = computeTotal(price, ad.shipping_info);
   if (!Number.isFinite(total) || total > cfg.priceHardMaxTotal) return reject(false, 'TOTAL_ABOVE_16000');
+  if (CHEAP_PLATFORM.test(text) && total > 8000) return reject(false, 'CHEAP_PLATFORM');
   const topTier = tier === 'AM5' && isTopTier(cpu, gpu);
-  const aiReady = isAiReady(text, gpu);
+  const aiClass = aiClassification(gpuText, gpu);
+  const aiReady = aiClass === 'READY';
+  const aiOk = aiClass === 'OK';
   const priceSuspicious = gpu.nvidia === 'RTX' && gpu.model === '3090' && !(gpu.suffix || '').toLowerCase().includes('ti') && total <= 13000;
   if (tier === 'BEST_IN_BUDGET' && total > cfg.targetMaxTotal) return reject(false, 'BEST_IN_BUDGET_OVER_13000');
   if (tier === 'VALUE' && total > cfg.valueMaxTotal) return reject(false, 'VALUE_OVER_11000');
-  if (tier === 'AM5' && total > cfg.targetMaxTotal && !topTier) return reject(false, 'OVER_13000_NOT_TOP_TIER');
+  const am5HighBudget = tier === 'AM5' && !ram.unknown && ram.total >= 32 && ram.ddr5 && Boolean(ssd) && gpu.nvidia === 'RTX';
+  if (tier === 'AM5' && total > cfg.targetMaxTotal && !am5HighBudget) return reject(false, 'OVER_13000_NOT_TOP_TIER');
 
   const memoryType = tier === 'AM5' ? ' DDR5' : /\bddr5\b/i.test(text) ? ' DDR5' : /\bddr4\b/i.test(text) ? ' DDR4' : '';
   const ramLabel = ram.unknown ? '[?]' : `${ram.total} GB${memoryType}${ram.kitText ? ` (${ram.kitText})` : ''}`;
@@ -243,6 +270,8 @@ export function pcPostfilter(ad, lot, cfg) {
     specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd || '[?]' },
     total,
     aiReady,
+    aiOk,
+    cudaNo: Boolean(gpu.amd),
     priceSuspicious,
     upgradeRam,
     topTier,

@@ -52,10 +52,12 @@ function buildLotBlock(candidate, index) {
     candidate.cpuCheck ? 'CPU: CHECK' : null,
     candidate.ramCheck ? 'RAM: CHECK' : null,
     candidate.ssdCheck ? 'SSD: CHECK' : null,
+    candidate.cudaNo ? 'CUDA: NO' : null,
     candidate.topTier && candidate.total > 13000 ? 'TOP_TIER' : null,
     candidate.priceSuspicious ? 'PRICE_SUSPICIOUS' : null,
     candidate.intel1314Check ? 'INTEL_1314_CHECK' : null,
   ].filter(Boolean);
+  const aiClass = candidate.aiReady ? 'READY' : candidate.aiOk ? 'OK' : 'NO';
   return [
     `=== PC #${index + 1} ===`,
     `FINN_CODE: ${candidate.finn_code}`,
@@ -64,7 +66,7 @@ function buildLotBlock(candidate, index) {
       ? `STATUS: PRICE_DROP ${candidate.previous_price} kr -> ${candidate.price} kr`
       : 'STATUS: NEW',
     `TIER: ${candidate.tier || 'AM5'}`,
-    `AI_READY: ${candidate.aiReady ? 'YES' : 'NO'}`,
+    `AI: ${aiClass}`,
     ...(candidate.upgradeRam ? ['UPGRADE_RAM: YES — 16 GB, докупить до 32+ ГБ (топ-начинка, единственный компромисс)'] : []),
     `TITLE: ${candidate.title}`,
     `PRICE_NOK: ${candidate.price ?? '[?]'}`,
@@ -81,7 +83,8 @@ function buildLotBlock(candidate, index) {
 
 export function buildPcEmail(candidates) {
   const tierOrder = { AM5: 0, BEST_IN_BUDGET: 1, VALUE: 2 };
-  const ordered = [...candidates].sort((a, b) => Number(b.aiReady) - Number(a.aiReady) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
+  const aiRank = (candidate) => candidate.aiReady ? 2 : candidate.aiOk ? 1 : 0;
+  const ordered = [...candidates].sort((a, b) => aiRank(b) - aiRank(a) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
   const aiReadyCount = candidates.filter((candidate) => candidate.aiReady).length;
   const countLabel = aiReadyCount > 0 ? `${candidates.length} шт., AI_READY: ${aiReadyCount}` : `${candidates.length} шт.`;
   return {

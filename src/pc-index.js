@@ -100,6 +100,8 @@ async function runPcPipeline() {
           total: post.total,
           tier: post.tier,
           aiReady: post.aiReady,
+          aiOk: post.aiOk,
+          cudaNo: post.cudaNo,
           priceSuspicious: post.priceSuspicious,
           upgradeRam: post.upgradeRam,
           topTier: post.topTier,
