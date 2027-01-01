@@ -93,40 +93,39 @@ function hasVramNear(text, gpu, size) {
   return new RegExp(`\\b${size}\\s*gb\\b`, 'i').test(near);
 }
 
-function aiClassification(text, gpu) {
-  if (gpu.nvidia !== 'RTX') return 'NO';
+/** Игровые классы: S — ультра/1440p+, A — высокие настройки, B — базовый допуск. */
+function gameGpuClass(text, gpu) {
   const suffix = (gpu.suffix || '').toLowerCase();
-  if (/^(?:3090|4080|4090)$/.test(gpu.model)) return 'READY';
-  if (gpu.model === '5070' && suffix === 'ti') return 'READY';
-  if (gpu.model === '4070' && suffix === 'ti super') return 'READY';
-  if (/^(?:4060|5060)$/.test(gpu.model) && suffix === 'ti') return hasVramNear(text, gpu, 16) ? 'READY' : 'NO';
-  if (gpu.model === '3080') {
-    if (suffix === 'ti') return 'OK';
-    if (suffix === '' && hasVramNear(text, gpu, 12)) return 'OK';
+  const model = `${gpu.model} ${suffix}`.trim();
+  if (gpu.nvidia === 'RTX') {
+    if (/^(?:3090(?: ti)?|4080(?: super)?|4090|5070 ti|5080|5090)$/.test(model)) return 'S';
+    if (gpu.model === '3080') {
+      if (suffix === 'ti') return 'A';
+      if (suffix === '' && hasVramNear(text, gpu, 12)) return 'A';
+      if (suffix === '' && hasVramNear(text, gpu, 10)) return 'B';
+    }
+    if (gpu.model === '4070' && ['', 'super', 'ti', 'ti super'].includes(suffix)) return 'A';
+    if (gpu.model === '5060' && suffix === 'ti' && hasVramNear(text, gpu, 16)) return 'A';
+    if (gpu.model === '5070' && suffix === '') return 'A';
+    if (gpu.model === '4060' && suffix === 'ti' && hasVramNear(text, gpu, 16)) return 'B';
+    return null;
   }
-  if (gpu.model === '4070' && ['', 'super', 'ti'].includes(suffix)) return 'OK';
-  if (gpu.model === '5070' && suffix === '') return 'OK';
-  return 'NO';
+  if (gpu.amd) {
+    if (/^(?:7900 xt|7900 xtx|9070 xt)$/.test(model)) return 'S';
+    if (/^(?:6900 xt|6950 xt|7800 xt|7900 gre|9070)$/.test(model)) return 'A';
+    if (/^(?:6800|6800 xt)$/.test(model)) return 'B';
+  }
+  return null;
 }
 
-const ALLOWED_AMD_GPUS = new Set([
-  '6800', '6800 XT', '6900 XT', '6950 XT',
-  '7800 XT', '7900 GRE', '7900 XT', '7900 XTX',
-  '9070', '9070 XT',
-]);
-
-/** NVIDIA проходит только с подтверждёнными 12+ GB; AMD — из allowlist 12–16+ GB. */
+/** Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно. */
 function gpuRejection(text, gpu) {
   if (!gpu) return 'GPU_MISSING';
   if (gpu.arc) return 'GPU_UNSUPPORTED';
-  if (gpu.amd) {
-    const key = `${gpu.model} ${gpu.suffix || ''}`.trim().toUpperCase();
-    return ALLOWED_AMD_GPUS.has(key) ? null : 'GPU_BELOW_12GB';
-  }
-  if (gpu.nvidia !== 'RTX') return 'GPU_8GB';
-  if (aiClassification(text, gpu) !== 'NO') return null;
-  if (gpu.model === '3080' && !(gpu.suffix || '').toLowerCase().includes('ti')) {
-    return hasVramNear(text, gpu, 10) ? 'GPU_8GB' : 'GPU_VRAM_NOT_CONFIRMED_12GB';
+  if (gameGpuClass(text, gpu)) return null;
+  if (gpu.amd) return 'GPU_BELOW_12GB';
+  if (gpu.nvidia === 'RTX' && gpu.model === '3080' && !(gpu.suffix || '').toLowerCase().includes('ti')) {
+    return hasVramNear(text, gpu, 10) ? null : 'GPU_VRAM_NOT_CONFIRMED_12GB';
   }
   return 'GPU_8GB';
 }
@@ -254,13 +253,13 @@ export function pcPostfilter(ad, lot, cfg) {
   if (!Number.isFinite(total) || total > cfg.priceHardMaxTotal) return reject(false, 'TOTAL_ABOVE_16000');
   if (CHEAP_PLATFORM.test(text) && total > 8000) return reject(false, 'CHEAP_PLATFORM');
   const topTier = tier === 'AM5' && isTopTier(cpu, gpu);
-  const aiClass = aiClassification(gpuText, gpu);
-  const aiReady = aiClass === 'READY';
-  const aiOk = aiClass === 'OK';
+  const gpuClass = gameGpuClass(gpuText, gpu);
+  const cs2Beast = /\b(?:5700|5800|7800|9800)\s*x3d\b/i.test(cpu);
   const priceSuspicious = gpu.nvidia === 'RTX' && gpu.model === '3090' && !(gpu.suffix || '').toLowerCase().includes('ti') && total <= 13000;
   if (tier === 'BEST_IN_BUDGET' && total > cfg.targetMaxTotal) return reject(false, 'BEST_IN_BUDGET_OVER_13000');
   if (tier === 'VALUE' && total > cfg.valueMaxTotal) return reject(false, 'VALUE_OVER_11000');
-  const am5HighBudget = tier === 'AM5' && !ram.unknown && ram.total >= 32 && ram.ddr5 && Boolean(ssd) && gpu.nvidia === 'RTX';
+  const rtx308010gb = gpu.nvidia === 'RTX' && gpu.model === '3080' && !(gpu.suffix || '') && hasVramNear(gpuText, gpu, 10) && !hasVramNear(gpuText, gpu, 12);
+  const am5HighBudget = tier === 'AM5' && !ram.unknown && ram.total >= 32 && ram.ddr5 && Boolean(ssd) && gpu.nvidia === 'RTX' && !rtx308010gb;
   if (tier === 'AM5' && total > cfg.targetMaxTotal && !am5HighBudget) return reject(false, 'OVER_13000_NOT_TOP_TIER');
 
   const memoryType = tier === 'AM5' ? ' DDR5' : /\bddr5\b/i.test(text) ? ' DDR5' : /\bddr4\b/i.test(text) ? ' DDR4' : '';
@@ -269,9 +268,8 @@ export function pcPostfilter(ad, lot, cfg) {
     tier,
     specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd || '[?]' },
     total,
-    aiReady,
-    aiOk,
-    cudaNo: Boolean(gpu.amd),
+    gpuClass,
+    cs2Beast,
     priceSuspicious,
     upgradeRam,
     topTier,

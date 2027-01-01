@@ -10,7 +10,7 @@
 | `src/pc-index.js` | Две страницы ленты → дедуп → пре-фильтр → карточки и спеки → находки или дневной дайджест |
 | `src/pc-config.js` | PC-конфигурация, лимиты цен, `PC_AM5_ONLY`, настройки дайджеста |
 | `src/pc-filter.js` | Детерминированное извлечение CPU/GPU/RAM/SSD, три тира и общие баны |
-| `src/pc-mailer.js` | Сортировка находок по тирам, обычное письмо, дайджест и Gmail-отправка |
+| `src/pc-mailer.js` | Сортировка S → A → B и по тирам, обычное письмо, дайджест и Gmail-отправка |
 | `src/test-email.js` | Отдельная SMTP-проверка и тестовое письмо PC-радара |
 | `src/scraper.js` | HTTP-клиент и DOM/JSON-LD-парсеры ленты и карточек |
 | `src/state.js` | Дедуп, `PRICE_DROP`, prune, метаданные дайджеста/последней находки, tmp + rename |
@@ -37,23 +37,17 @@
 - Общие баны: HP Omen/Pavilion/Victus, MSI Infinite, Acer Predator/Nitro, Lenovo Legion/LOQ, Dell/Alienware, **Cepter и Greencom**; объявления о покупке/аренде, дефекты, запчасти, Apple, офисные/серверные ПК и `PARTS_ONLY`.
 - A520/A520M/H610/H610M при итоге дороже **8 000 NOK** → `CHEAP_PLATFORM`. Inter-Tech Argus, Kolink Core, Aerocool KCAS, FSP HEXA и Chieftec Smart → `WEAK_PSU`.
 
-## Жёсткий GPU/VRAM-фильтр
+## Игровой GPU-фильтр и GPU_CLASS
 
-Все 8 GB и остальные варианты с VRAM меньше 12 GB отклоняются. Прежняя планка RTX 3060 Ti и допуск Arc полностью удалены.
+Фильтр оценивает пригодность для игр. Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно; RTX 3060 Ti, 3070/3070 Ti, 4060, 4060 Ti 8 GB, 5060 и прочие неподдерживаемые NVIDIA получают `GPU_8GB`, неподдерживаемые AMD — `GPU_BELOW_12GB`, Arc — `GPU_UNSUPPORTED`. RTX 3080 без явных 10/12 GB получает `GPU_VRAM_NOT_CONFIRMED_12GB`.
 
-- **NVIDIA:** RTX 3080 только с явными 12 GB; 3080 Ti; 3090/3090 Ti; 4060 Ti только с явными 16 GB; 4070/4070 Super/4070 Ti/4070 Ti Super; 4080/4080 Super; 4090; 5060 Ti только с явными 16 GB; 5070/5070 Ti.
-- RTX 3060 Ti, 3070/3070 Ti, 4060, 4060 Ti 8 GB, 5060 и прочие 8 GB получают `GPU_8GB`. RTX 3080 10 GB также отклоняется; без подтверждения 12 GB — `GPU_VRAM_NOT_CONFIRMED_12GB`.
-- **AMD:** RX 6800/6800 XT/6900 XT/6950 XT/7800 XT/7900 GRE/7900 XT/7900 XTX/9070/9070 XT. Все эти лоты получают `CUDA: NO`, `AI: NO`: для игр подходят, но для локальных CUDA-нейронок не считаются приоритетными.
+Каждый прошедший лот получает `GPU_CLASS: S|A|B`:
 
-## AI_READY и AI_OK для локальных нейронок
+- **S:** RTX 3090/3090 Ti, 4080/Super, 4090, 5070 Ti, 5080, 5090; RX 7900 XT/XTX, 9070 XT.
+- **A:** RTX 3080 Ti, 3080 non-Ti с явными 12 GB, 4070/Super/Ti/Ti Super, 5060 Ti 16 GB, 5070; RX 6900 XT/6950 XT/7800 XT/7900 GRE/9070.
+- **B:** RTX 3080 non-Ti с явными 10 GB, 4060 Ti 16 GB; RX 6800/6800 XT.
 
-В письме используется единая строка `AI: READY|OK|NO`:
-
-- **READY — NVIDIA 16+ GB:** 4060 Ti 16 GB, 5060 Ti 16 GB, 4070 Ti Super, 4080/Super, 4090, 5070 Ti, 3090/3090 Ti.
-- **OK — NVIDIA 12 GB:** 3080 12 GB, 3080 Ti, 4070, 4070 Super, 4070 Ti, 5070.
-- **NO:** AMD и остальные варианты. Более слабые NVIDIA не проходят GPU-фильтр вообще.
-
-Сортировка писем: **READY → OK → остальные**, внутри каждой группы стабильно **AM5 → BEST_IN_BUDGET → VALUE**. Тема по-прежнему содержит `AI_READY: M` при `M > 0`. RTX 3090 non-Ti за итог ≤ 13 000 NOK дополнительно получает `PRICE_SUSPICIOUS`.
+Сортировка писем: **S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**. Тема содержит `TOP-GPU: M` при наличии `M > 0` лотов класса S. Ryzen 5700X3D/5800X3D/7800X3D/9800X3D получает флаг `CS2_BEAST: YES`. RTX 3090 non-Ti за итог ≤ 13 000 NOK дополнительно получает `PRICE_SUSPICIOUS`.
 
 ## Неполные описания и явное отсутствие комплектующих
 
@@ -76,28 +70,28 @@
 - Любой подтверждённый Ryzen 7000/8000/9000, включая 7600/7700/7800X3D/9600X/9700X/9800X3D. Неизвестный CPU не получает AM5.
 - RAM: обычно 32 или 64 GB DDR5; неизвестная RAM → `RAM: CHECK`; 16 GB только по `TOP_16GB`.
 - Основной итоговый потолок — **13 000 NOK**.
-- Коридор **13 001–16 000 NOK** проходят полные AM5-сборки с подтверждёнными 32/64 GB DDR5, известным SSD и любой NVIDIA из нового 12–16+ GB allowlist, включая 5060 Ti 16 GB и 4070 Super. AMD и неполные описания этот коридор не расширяют.
-- GPU подчиняется общему VRAM-фильтру.
+- Коридор **13 001–16 000 NOK** проходят полные AM5-сборки с подтверждёнными 32/64 GB DDR5, известным SSD и NVIDIA с 12+ GB из игрового allowlist, включая 5060 Ti 16 GB и 4070 Super. RTX 3080 10 GB, AMD и неполные описания этот коридор не расширяют.
+- GPU подчиняется общему игровому фильтру.
 
 ## Тир 2 — `BEST_IN_BUDGET`
 
 - **CPU:** Ryzen 5700X/5700X3D/5800X/5800X3D/5900X/5950X; Intel i5-13600K/KF и новее, i7/i9 начиная с 12700/12900; Core Ultra 5 245K/KF и выше. i7/i9 13/14 gen сохраняют `INTEL_1314_CHECK`.
 - Ryzen 3000, 5500/5600/5600G, Intel 10–11 gen, i5-12600K и другие старые 6-ядерники не проходят.
-- **GPU/RAM:** общий VRAM-allowlist; минимум 32 GB RAM, DDR4 допускается; 16 GB только по `TOP_16GB`.
+- **GPU/RAM:** общий игровой allowlist; минимум 32 GB RAM, DDR4 допускается; 16 GB только по `TOP_16GB`.
 - **Цена:** итог **≤ 13 000 NOK**.
 
 ## Тир 3 — `VALUE`
 
 - Только неизвестный CPU с `CPU: CHECK`; распознанные старые Ryzen и Intel не переводятся в VALUE, а отклоняются.
-- **GPU/RAM:** общий VRAM-allowlist и минимум 32 GB; неизвестная RAM → `RAM: CHECK`.
+- **GPU/RAM:** общий игровой allowlist и минимум 32 GB; неизвестная RAM → `RAM: CHECK`.
 - **Цена:** итог **≤ 11 000 NOK**, жёстко.
 - `PC_AM5_ONLY=true` отключает оба не-AM5 тира.
 
 ## Письма и иерархия
 
-Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM`; при `M > 0` добавляется `AI_READY: M` (Europe/Oslo). Порядок: **READY → OK → остальные**, внутри каждой группы стабильно **AM5 → BEST_IN_BUDGET → VALUE**.
+Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM`; при `M > 0` карт класса S добавляется `TOP-GPU: M` (Europe/Oslo). Порядок: **S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**.
 
-Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `AI`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. AMD получает `CUDA: NO`; для `TOP_16GB` после `AI` добавляется `UPGRADE_RAM`. `PRICE_SUSPICIOUS` действует для RTX 3090 non-Ti при итоге ≤ 13 000 NOK. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `GPU_CLASS`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. Для X3D в `FLAGS` добавляется `CS2_BEAST: YES`; для `TOP_16GB` после `GPU_CLASS` добавляется `UPGRADE_RAM`. `PRICE_SUSPICIOUS` действует для RTX 3090 non-Ti при итоге ≤ 13 000 NOK. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
 
 ### Дневной дайджест «радар жив»
 
@@ -153,4 +147,4 @@ node --check src/pc-index.js
 DRY_RUN=true node src/pc-index.js
 ```
 
-Детерминированные тесты включают реальные сценарии FINN 483596724 (`MISSING_COMPONENT`, история с RTX 4080 не считается установленной картой) и 483605760 (Cepter E-Sport R46 отклоняется). Также покрыты 8/10 GB VRAM, RTX 3080 12 GB, AI READY/OK/NO, `CUDA: NO`, старые CPU, `CHEAP_PLATFORM`, `WEAK_PSU`, расширенный AM5-коридор, неизвестная RAM и `UPGRADE_RAM` для 5900X + RTX 3080 12 GB + 16 GB RAM.
+Внешние детерминированные тесты покрывают классы S/A/B, RTX 3080 10/12 GB и вариант без указания VRAM, отказ 8 GB карт, `CS2_BEAST`, верхний AM5-коридор, сортировку классов и тиров, `TOP-GPU` и `PRICE_SUSPICIOUS`.
