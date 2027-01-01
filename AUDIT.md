@@ -10,7 +10,7 @@
 | `src/pc-index.js` | Две страницы ленты → дедуп → пре-фильтр → карточки и спеки → находки или дневной дайджест |
 | `src/pc-config.js` | PC-конфигурация, лимиты цен, `PC_AM5_ONLY`, настройки дайджеста |
 | `src/pc-filter.js` | Детерминированное извлечение CPU/GPU/RAM/SSD, три тира и общие баны |
-| `src/pc-mailer.js` | Сортировка S → A → B и по тирам, обычное письмо, дайджест и Gmail-отправка |
+| `src/pc-mailer.js` | Приоритет DREAM_BUILD, сортировка S → A → B и по тирам, письмо, дайджест и Gmail |
 | `src/test-email.js` | Отдельная SMTP-проверка и тестовое письмо PC-радара |
 | `src/scraper.js` | HTTP-клиент и DOM/JSON-LD-парсеры ленты и карточек |
 | `src/state.js` | Дедуп, `PRICE_DROP`, prune, метаданные дайджеста/последней находки, tmp + rename |
@@ -39,7 +39,7 @@
 
 ## Игровой GPU-фильтр и GPU_CLASS
 
-Фильтр оценивает пригодность для игр. Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно; RTX 3060 Ti, 3070/3070 Ti, 4060, 4060 Ti 8 GB, 5060 и прочие неподдерживаемые NVIDIA получают `GPU_8GB`, неподдерживаемые AMD — `GPU_BELOW_12GB`, Arc — `GPU_UNSUPPORTED`. RTX 3080 без явных 10/12 GB получает `GPU_VRAM_NOT_CONFIRMED_12GB`.
+Фильтр оценивает пригодность для игр на максимальных настройках и тяжёлой многозадачности: виртуальных машин и параллельной работы. Основной игровой ориентир — CS2 на 3× 1440p 240 Гц. Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно; RTX 3060 Ti, 3070/3070 Ti, 4060, 4060 Ti 8 GB, 5060 и прочие неподдерживаемые NVIDIA получают `GPU_8GB`, неподдерживаемые AMD — `GPU_BELOW_12GB`, Arc — `GPU_UNSUPPORTED`. RTX 3080 без явных 10/12 GB получает `GPU_VRAM_NOT_CONFIRMED_12GB`.
 
 Каждый прошедший лот получает `GPU_CLASS: S|A|B`:
 
@@ -47,7 +47,14 @@
 - **A:** RTX 3080 Ti, 3080 non-Ti с явными 12 GB, 4070/Super/Ti/Ti Super, 5060 Ti 16 GB, 5070; RX 6900 XT/6950 XT/7800 XT/7900 GRE/9070.
 - **B:** RTX 3080 non-Ti с явными 10 GB, 4060 Ti 16 GB; RX 6800/6800 XT.
 
-Сортировка писем: **S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**. Тема содержит `TOP-GPU: M` при наличии `M > 0` лотов класса S. Ryzen 5700X3D/5800X3D/7800X3D/9800X3D получает флаг `CS2_BEAST: YES`. RTX 3090 non-Ti за итог ≤ 13 000 NOK дополнительно получает `PRICE_SUSPICIOUS`.
+Сортировка писем: сначала `DREAM_BUILD`, затем **S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**. Тема содержит `DREAM: M` и `TOP-GPU: M` при наличии соответствующих лотов. RTX 3090 non-Ti за итог ≤ 13 000 NOK дополнительно получает `PRICE_SUSPICIOUS`.
+
+## CS2, многозадачность и DREAM_BUILD
+
+- **CS2_BEAST: YES:** любой распознанный и допущенный Ryzen X3D, включая 5700X3D/5800X3D, 7800X3D/9800X3D и 7900X3D/7950X3D/9950X3D. Восьмиядерный 7800X3D остаётся игровым флагом, но не получает `MULTITASK_PRO`.
+- **MULTITASK_PRO: YES:** CPU с 12+ ядрами — Ryzen 9 5900X/5950X, 7900X/7950X, 7900X3D/7950X3D, 9900X/9950X/9950X3D; Intel i7-13700/14700 и новее, i9-12900 и новее; Core Ultra 7 265K/KF и Core Ultra 9 285K/KF. Intel 13/14 gen сохраняет существующий `INTEL_1314_CHECK`. Остальные лоты явно получают `MULTITASK_PRO: NO`.
+- **DREAM_BUILD: YES:** одновременно `CS2_BEAST` и `MULTITASK_PRO`, то есть 7900X3D/7950X3D/9950X3D из текущего allowlist. Это приоритет для CS2 и тяжёлой параллельной работы; такие лоты идут самыми первыми, до сортировки по GPU.
+- Идеальная целевая сборка: **7800X3D/7950X3D + RTX 4070 Ti Super/4080/5070 Ti + 32–64 GB DDR5 + 1–2 TB NVMe**. Для максимальной многозадачности предпочтителен 7950X3D.
 
 ## Неполные описания и явное отсутствие комплектующих
 
@@ -67,7 +74,7 @@
 
 ## Тир 1 — `AM5`
 
-- Любой подтверждённый Ryzen 7000/8000/9000, включая 7600/7700/7800X3D/9600X/9700X/9800X3D. Неизвестный CPU не получает AM5.
+- Любой подтверждённый Ryzen 7000/8000/9000, включая 7600/7700/7800X3D/7900X3D/7950X3D и 9600X/9700X/9800X3D/9900X/9950X/9950X3D. Неизвестный CPU не получает AM5.
 - RAM: обычно 32 или 64 GB DDR5; неизвестная RAM → `RAM: CHECK`; 16 GB только по `TOP_16GB`.
 - Основной итоговый потолок — **13 000 NOK**.
 - Коридор **13 001–16 000 NOK** проходят полные AM5-сборки с подтверждёнными 32/64 GB DDR5, известным SSD и NVIDIA с 12+ GB из игрового allowlist, включая 5060 Ti 16 GB и 4070 Super. RTX 3080 10 GB, AMD и неполные описания этот коридор не расширяют.
@@ -89,9 +96,9 @@
 
 ## Письма и иерархия
 
-Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM`; при `M > 0` карт класса S добавляется `TOP-GPU: M` (Europe/Oslo). Порядок: **S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**.
+Тема: `[FINN-PC-RADAR] Новые ПК (N шт.) — YYYY-MM-DD HH:MM`; при наличии соответствующих лотов добавляются `DREAM: M` и `TOP-GPU: M` (Europe/Oslo). Порядок: **DREAM_BUILD → S → A → B**, внутри каждого класса стабильно **AM5 → BEST_IN_BUDGET → VALUE**.
 
-Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `GPU_CLASS`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. Для X3D в `FLAGS` добавляется `CS2_BEAST: YES`; для `TOP_16GB` после `GPU_CLASS` добавляется `UPGRADE_RAM`. `PRICE_SUSPICIOUS` действует для RTX 3090 non-Ti при итоге ≤ 13 000 NOK. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
+Каждый лот содержит `FINN_CODE`, `URL`, `STATUS`, `TIER`, `GPU_CLASS`, `MULTITASK_PRO`, `TITLE`, `PRICE_NOK`, `TOTAL_NOK`, `SPECS`, `FLAGS`, `SHIPPING_INFO`, `LOCATION`, `PUBLISHED`, `FULL_DESCRIPTION`. При совпадении условий после `MULTITASK_PRO` выводится `DREAM_BUILD: YES`. Для X3D в `FLAGS` добавляется `CS2_BEAST: YES`; для `TOP_16GB` добавляется `UPGRADE_RAM`. `PRICE_SUSPICIOUS` действует для RTX 3090 non-Ti при итоге ≤ 13 000 NOK. `PRICE_DROP old->new` требует снижения минимум на 500 kr.
 
 ### Дневной дайджест «радар жив»
 
@@ -147,4 +154,4 @@ node --check src/pc-index.js
 DRY_RUN=true node src/pc-index.js
 ```
 
-Внешние детерминированные тесты покрывают классы S/A/B, RTX 3080 10/12 GB и вариант без указания VRAM, отказ 8 GB карт, `CS2_BEAST`, верхний AM5-коридор, сортировку классов и тиров, `TOP-GPU` и `PRICE_SUSPICIOUS`.
+Внешние детерминированные тесты покрывают `MULTITASK_PRO` для 5900X, отличие 7800X3D от 12+ ядерных CPU, 7900X3D/7950X3D/9950X3D и остальные Ryzen 9, Intel i7/i9 и Core Ultra 7/9, `DREAM_BUILD`, его первенство в сортировке, явные `YES/NO` в письме и тему `DREAM`/`TOP-GPU`.

@@ -101,6 +101,8 @@ async function runPcPipeline() {
           tier: post.tier,
           gpuClass: post.gpuClass,
           cs2Beast: post.cs2Beast,
+          multitaskPro: post.multitaskPro,
+          dreamBuild: post.dreamBuild,
           priceSuspicious: post.priceSuspicious,
           upgradeRam: post.upgradeRam,
           topTier: post.topTier,

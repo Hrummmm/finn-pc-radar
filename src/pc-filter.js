@@ -37,6 +37,14 @@ function extractCpu(text) {
   return compact(m[0]).replace(/\s+(x3d|x|g|f)\b/i, (_, suffix) => suffix.toUpperCase());
 }
 
+function isMultitaskPro(cpu) {
+  if (/\b(?:5900X|5950X|7900X(?:3D)?|7950X(?:3D)?|9900X|9950X(?:3D)?)\b/i.test(cpu)) return true;
+  const intel = /\bI([79])-(\d{5})(?:K|KF|F|T)?\b/i.exec(cpu);
+  if (intel) return Number(intel[2]) >= (intel[1].toLowerCase() === 'i7' ? 13700 : 12900);
+  const ultra = /\bCORE ULTRA ([79])\s*(\d{3})(?:K|KF)\b/i.exec(cpu);
+  return Boolean(ultra && Number(ultra[2]) >= (ultra[1] === '7' ? 265 : 285));
+}
+
 function extractBudgetCpu(text) {
   const am4 = AM4_CPU_RE.exec(text);
   if (am4) return { name: compact(am4[0]).replace(/\s+(x3d|x)\b/i, (_, s) => s.toUpperCase()), intel1314Check: false, tier: 'BEST_IN_BUDGET' };
@@ -254,7 +262,9 @@ export function pcPostfilter(ad, lot, cfg) {
   if (CHEAP_PLATFORM.test(text) && total > 8000) return reject(false, 'CHEAP_PLATFORM');
   const topTier = tier === 'AM5' && isTopTier(cpu, gpu);
   const gpuClass = gameGpuClass(gpuText, gpu);
-  const cs2Beast = /\b(?:5700|5800|7800|9800)\s*x3d\b/i.test(cpu);
+  const cs2Beast = /\b\d{4}\s*X3D\b/i.test(cpu);
+  const multitaskPro = isMultitaskPro(cpu);
+  const dreamBuild = cs2Beast && multitaskPro;
   const priceSuspicious = gpu.nvidia === 'RTX' && gpu.model === '3090' && !(gpu.suffix || '').toLowerCase().includes('ti') && total <= 13000;
   if (tier === 'BEST_IN_BUDGET' && total > cfg.targetMaxTotal) return reject(false, 'BEST_IN_BUDGET_OVER_13000');
   if (tier === 'VALUE' && total > cfg.valueMaxTotal) return reject(false, 'VALUE_OVER_11000');
@@ -270,6 +280,8 @@ export function pcPostfilter(ad, lot, cfg) {
     total,
     gpuClass,
     cs2Beast,
+    multitaskPro,
+    dreamBuild,
     priceSuspicious,
     upgradeRam,
     topTier,

@@ -66,6 +66,8 @@ function buildLotBlock(candidate, index) {
       : 'STATUS: NEW',
     `TIER: ${candidate.tier || 'AM5'}`,
     `GPU_CLASS: ${candidate.gpuClass}`,
+    `MULTITASK_PRO: ${candidate.multitaskPro ? 'YES' : 'NO'}`,
+    ...(candidate.dreamBuild ? ['DREAM_BUILD: YES'] : []),
     ...(candidate.upgradeRam ? ['UPGRADE_RAM: YES — 16 GB, докупить до 32+ ГБ (топ-начинка, единственный компромисс)'] : []),
     `TITLE: ${candidate.title}`,
     `PRICE_NOK: ${candidate.price ?? '[?]'}`,
@@ -83,9 +85,13 @@ function buildLotBlock(candidate, index) {
 export function buildPcEmail(candidates) {
   const gpuOrder = { S: 0, A: 1, B: 2 };
   const tierOrder = { AM5: 0, BEST_IN_BUDGET: 1, VALUE: 2 };
-  const ordered = [...candidates].sort((a, b) => (gpuOrder[a.gpuClass] ?? 99) - (gpuOrder[b.gpuClass] ?? 99) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
+  const ordered = [...candidates].sort((a, b) => Number(Boolean(b.dreamBuild)) - Number(Boolean(a.dreamBuild)) || (gpuOrder[a.gpuClass] ?? 99) - (gpuOrder[b.gpuClass] ?? 99) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
+  const dreamCount = candidates.filter((candidate) => candidate.dreamBuild).length;
   const topGpuCount = candidates.filter((candidate) => candidate.gpuClass === 'S').length;
-  const countLabel = topGpuCount > 0 ? `${candidates.length} шт., TOP-GPU: ${topGpuCount}` : `${candidates.length} шт.`;
+  const labels = [`${candidates.length} шт.`];
+  if (dreamCount > 0) labels.push(`DREAM: ${dreamCount}`);
+  if (topGpuCount > 0) labels.push(`TOP-GPU: ${topGpuCount}`);
+  const countLabel = labels.join(', ');
   return {
     subject: `[FINN-PC-RADAR] Новые ПК (${countLabel}) — ${osloTimestamp()}`,
     text: ordered.map(buildLotBlock).join('\n\n\n'),
