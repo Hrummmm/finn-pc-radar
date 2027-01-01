@@ -65,8 +65,13 @@ function buildLotBlock(candidate, index) {
       ? `STATUS: PRICE_DROP ${candidate.previous_price} kr -> ${candidate.price} kr`
       : 'STATUS: NEW',
     `TIER: ${candidate.tier || 'AM5'}`,
-    `GPU_CLASS: ${candidate.gpuClass}`,
+    `GPU_CLASS: ${candidate.gpuClass || (candidate.review ? 'REVIEW' : '[?]')}`,
     `MULTITASK_PRO: ${candidate.multitaskPro ? 'YES' : 'NO'}`,
+    ...(candidate.review ? [
+      'IDEAL: NO',
+      `REVIEW_REASONS: ${(candidate.reviewReasons || []).join(', ')}`,
+      `WARNING: ${candidate.reviewWarning || 'Требуется ручная проверка комплектации и состояния.'}`,
+    ] : []),
     ...(candidate.dreamBuild ? ['DREAM_BUILD: YES'] : []),
     ...(candidate.upgradeRam ? ['UPGRADE_RAM: YES — 16 GB, докупить до 32+ ГБ (топ-начинка, единственный компромисс)'] : []),
     `TITLE: ${candidate.title}`,
@@ -85,16 +90,21 @@ function buildLotBlock(candidate, index) {
 export function buildPcEmail(candidates) {
   const gpuOrder = { S: 0, A: 1, B: 2 };
   const tierOrder = { AM5: 0, BEST_IN_BUDGET: 1, VALUE: 2 };
-  const ordered = [...candidates].sort((a, b) => Number(Boolean(b.dreamBuild)) - Number(Boolean(a.dreamBuild)) || (gpuOrder[a.gpuClass] ?? 99) - (gpuOrder[b.gpuClass] ?? 99) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99));
-  const dreamCount = candidates.filter((candidate) => candidate.dreamBuild).length;
-  const topGpuCount = candidates.filter((candidate) => candidate.gpuClass === 'S').length;
+  const compare = (a, b) => Number(Boolean(b.dreamBuild)) - Number(Boolean(a.dreamBuild)) || (gpuOrder[a.gpuClass] ?? 99) - (gpuOrder[b.gpuClass] ?? 99) || (tierOrder[a.tier] ?? 99) - (tierOrder[b.tier] ?? 99);
+  const main = candidates.filter((candidate) => !candidate.review).sort(compare);
+  const review = candidates.filter((candidate) => candidate.review).sort(compare);
+  const dreamCount = main.filter((candidate) => candidate.dreamBuild).length;
+  const topGpuCount = main.filter((candidate) => candidate.gpuClass === 'S').length;
   const labels = [`${candidates.length} шт.`];
   if (dreamCount > 0) labels.push(`DREAM: ${dreamCount}`);
   if (topGpuCount > 0) labels.push(`TOP-GPU: ${topGpuCount}`);
-  const countLabel = labels.join(', ');
+  if (review.length > 0) labels.push(`НА ОЦЕНКУ: ${review.length}`);
+  const sections = [];
+  if (main.length > 0) sections.push(`${review.length ? '===== ОСНОВНЫЕ НАХОДКИ =====\n\n' : ''}${main.map(buildLotBlock).join('\n\n\n')}`);
+  if (review.length > 0) sections.push(`${main.length === 0 ? 'ОСНОВНЫХ НАХОДОК: 0\n\n' : ''}===== НА ОЦЕНКУ =====\nПограничные варианты с одним мягким отклонением. Это не идеальные находки: читайте предупреждение и проверяйте комплектацию.\n\n${review.map(buildLotBlock).join('\n\n\n')}`);
   return {
-    subject: `[FINN-PC-RADAR] Новые ПК (${countLabel}) — ${osloTimestamp()}`,
-    text: ordered.map(buildLotBlock).join('\n\n\n'),
+    subject: `[FINN-PC-RADAR] Новые ПК (${labels.join(', ')}) — ${osloTimestamp()}`,
+    text: sections.join('\n\n\n'),
   };
 }
 

@@ -126,6 +126,46 @@ function gameGpuClass(text, gpu) {
   return null;
 }
 
+const REVIEW_WARNINGS = {
+  GPU_3060_TI_TIER: 'GPU на уровне RTX 3060 Ti/3070 или 2080 Ti: не основной класс S/A/B; проверьте актуальную производительность и состояние карты.',
+  GPU_AMD_REVIEW_TIER: 'AMD GPU среднего уровня: допустимо только для ручной оценки, проверьте производительность в CS2 и нужных разрешениях.',
+  GPU_9060_XT_16GB: 'RX 9060 XT 16 GB не входит в основной allowlist; проверьте производительность и драйверы.',
+  GPU_ARC_B580_12GB: 'Arc B580 12 GB требует проверки совместимости, Resizable BAR и драйверов.',
+  GPU_VRAM_CHECK: 'Объём VRAM RTX 3080 не подтверждён: нужно явно уточнить 10 или 12 GB.',
+  GPU_CONTEXT_CHECK: 'GPU упомянута в неоднозначном контексте: перед покупкой подтвердите, что именно эта карта установлена и входит в продажу.',
+  CPU_OLDER_TIER: 'Старый или бюджетный CPU: подходит только для оценки при сильном GPU и итоге до 13 000 NOK; это не приоритет для тяжёлой многозадачности.',
+  RAM_NONSTANDARD: 'Нестандартная конфигурация RAM 32+ GB: проверьте количество модулей, стабильность DDR5 и возможность апгрейда.',
+  CHEAP_PLATFORM: 'A520/H610 при цене выше 8 000 NOK: оцените качество платы, VRM, расширение и оправданность цены.',
+  WEAK_PSU: 'Блок питания из списка рискованных: проверьте модель и заложите возможную замену.',
+  AM5_AMD_HIGH_BUDGET: 'AM5 с сильной AMD GPU дороже 13 000 NOK: основной верхний коридор для AMD не применяется, поэтому лот требует ручной оценки.',
+  TITLE_CHECK: 'Заголовок не подтверждает готовый ПК однозначно; карточка открыта, но тип лота нужно проверить вручную.',
+};
+
+function extractReviewCpu(text) {
+  const amd = /\bryzen\s*(?:[35]\s*)?(3\d{3}[a-z0-9]*|5600x?)\b/i.exec(text);
+  if (amd) return compact(amd[0]).toUpperCase();
+  const intel = INTEL_CPU_RE.exec(text);
+  if (!intel) return null;
+  const generation = Math.floor(Number(intel[2]) / 1000);
+  if (![10, 11].includes(generation)) return null;
+  return compact(intel[0]).replace(/[-\s]+/g, ' ').replace(/\b(i[579])\s+(\d{5})\s*(k|kf|f|t)?\b/i, (_, s, n, suffix) => `${s.toUpperCase()}-${n}${suffix ? suffix.toUpperCase() : ''}`);
+}
+
+function reviewGpuReason(text, gpu) {
+  if (!gpu || hasVramNear(text, gpu, 8)) return null;
+  const model = `${gpu.model} ${(gpu.suffix || '').toLowerCase()}`.trim();
+  if (gpu.nvidia === 'RTX') {
+    if (/^(?:3060 ti|3070|3070 ti|2080 ti)$/.test(model)) return 'GPU_3060_TI_TIER';
+    if (model === '3080' && !hasVramNear(text, gpu, 10) && !hasVramNear(text, gpu, 12)) return 'GPU_VRAM_CHECK';
+  }
+  if (gpu.amd) {
+    if (/^(?:6700 xt|6750 xt|7700 xt)$/.test(model)) return 'GPU_AMD_REVIEW_TIER';
+    if (model === '9060 xt' && hasVramNear(text, gpu, 16)) return 'GPU_9060_XT_16GB';
+  }
+  if (gpu.arc && gpu.model === 'B580' && hasVramNear(text, gpu, 12)) return 'GPU_ARC_B580_12GB';
+  return null;
+}
+
 /** Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно. */
 function gpuRejection(text, gpu) {
   if (!gpu) return 'GPU_MISSING';
@@ -212,7 +252,10 @@ export function pcPrefilter(lot, cfg) {
   if (APPLE.test(title)) return reject(false, 'APPLE');
   if (OEM.test(title)) return reject(false, 'OEM_BANNED');
   if (OFFICE.test(title)) return reject(false, 'OFFICE_PC');
-  if (isPartsOnly(title)) return reject(false, 'PARTS_ONLY');
+  if (isPartsOnly(title)) {
+    const fullSpecHint = (CPU_RE.test(title) || AM4_CPU_RE.test(title) || INTEL_CPU_RE.test(title)) && GPU_RE.test(title);
+    return fullSpecHint ? reject(true, 'TITLE_NEEDS_REVIEW', { titleReview: true }) : reject(false, 'PARTS_ONLY');
+  }
   if (!Number.isFinite(lot.price)) return reject(false, 'NO_PRICE');
   if (lot.price > cfg.finnMaxPrice) return reject(false, 'PRICE_ABOVE_16000');
   return reject(true, 'PASS');
@@ -220,31 +263,54 @@ export function pcPrefilter(lot, cfg) {
 
 export function pcPostfilter(ad, lot, cfg) {
   const text = `${ad.title || ''}\n${ad.description || ''}`.replace(/\u00a0/g, ' ');
+  const reviewReasons = [];
+  const addReview = (reason) => { if (!reviewReasons.includes(reason)) reviewReasons.push(reason); };
   if (!text.trim()) return reject(false, 'EMPTY_DESCRIPTION');
   if (/\bsolgt\b/i.test(ad.title || '') || /\breservert\b/i.test(ad.title || '')) return reject(false, 'STATUS_NOT_ACTIVE');
   if (NOT_FOR_SALE.test(text)) return reject(false, 'NOT_FOR_SALE_OR_BROKEN');
   if (APPLE.test(text)) return reject(false, 'APPLE');
   if (OEM.test(text)) return reject(false, 'OEM_BANNED');
   if (OFFICE.test(text)) return reject(false, 'OFFICE_PC');
-  if (isPartsOnly(ad.title || lot.title || '')) return reject(false, 'PARTS_ONLY');
+  if (isPartsOnly(ad.title || lot.title || '')) {
+    if (!lot.titleReview) return reject(false, 'PARTS_ONLY');
+    addReview('TITLE_CHECK');
+  }
 
   if (MISSING_COMPONENT.test(text)) return reject(false, 'MISSING_COMPONENT');
-  if (WEAK_PSU.test(text)) return reject(false, 'WEAK_PSU');
+  if (WEAK_PSU.test(text)) addReview('WEAK_PSU');
 
   const am5Cpu = extractCpu(text);
   if (am5Cpu && (INTEL.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   const budgetCpu = am5Cpu ? null : extractBudgetCpu(text);
-  if (!am5Cpu && !budgetCpu && (INTEL.test(text) || CORE_ULTRA_CPU_RE.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
+  const reviewCpu = !am5Cpu && !budgetCpu ? extractReviewCpu(text) : null;
+  if (!am5Cpu && !budgetCpu && !reviewCpu && (INTEL.test(text) || CORE_ULTRA_CPU_RE.test(text) || AM4.test(text))) return reject(false, 'CPU_NOT_AM5');
   if (!am5Cpu && cfg.am5Only) return reject(false, 'CPU_NOT_AM5');
+  if (reviewCpu) addReview('CPU_OLDER_TIER');
   // Неизвестный CPU не повышаем до AM5/BEST: применяем консервативный лимит VALUE.
-  const tier = am5Cpu ? 'AM5' : budgetCpu?.tier || 'VALUE';
-  const cpuCheck = !am5Cpu && !budgetCpu;
-  const cpu = am5Cpu || budgetCpu?.name || '[?]';
+  const tier = am5Cpu ? 'AM5' : budgetCpu?.tier || (reviewCpu ? 'BEST_IN_BUDGET' : 'VALUE');
+  const cpuCheck = !am5Cpu && !budgetCpu && !reviewCpu;
+  const cpu = am5Cpu || budgetCpu?.name || reviewCpu || '[?]';
 
-  const gpuText = gpuContextText(text);
-  const gpu = extractGpu(gpuText);
+  let gpuText = gpuContextText(text);
+  let gpu = extractGpu(gpuText);
+  if (!gpu) {
+    const rawGpu = extractGpu(text);
+    const ambiguousContext = /\bkan\s+bruke\b|\bst[øo]tter\b/i.test(text) && !/\bbrukt\s+med\b|\btidligere\b|\buten\b|\bmangler\b|\bf[øo]lger\s+ikke\s+med\b|\bikke\s+inkludert\b|\bsolgt\s+separat\b|\boppgradert\s+fra\b/i.test(text);
+    if (rawGpu && ambiguousContext) {
+      const rawReason = gpuRejection(text, rawGpu);
+      if (!rawReason || reviewGpuReason(text, rawGpu)) {
+        gpu = rawGpu;
+        gpuText = text;
+        addReview('GPU_CONTEXT_CHECK');
+      }
+    }
+  }
+  if (!gpu) return reject(false, 'GPU_MISSING');
+  if (hasVramNear(gpuText, gpu, 8)) return reject(false, 'GPU_8GB');
   const gpuReason = gpuRejection(gpuText, gpu);
-  if (gpuReason) return reject(false, gpuReason);
+  const gpuReviewReason = reviewGpuReason(gpuText, gpu);
+  if (gpuReason && !gpuReviewReason) return reject(false, gpuReason);
+  if (gpuReviewReason) addReview(gpuReviewReason);
 
   const ram = extractRam(text);
   const ssd = extractSsd(text);
@@ -252,14 +318,17 @@ export function pcPostfilter(ad, lot, cfg) {
   if (!ram.unknown && ram.total < 32 && !upgradeRam) return reject(false, 'RAM_BELOW_32');
   if (!ram.unknown && tier === 'AM5') {
     const ramReason = ramRejection(ram, upgradeRam);
-    if (ramReason) return reject(false, ramReason);
+    if (ramReason && !['RAM_NOT_32_64GB', 'RAM_BAD_CONFIGURATION'].includes(ramReason)) return reject(false, ramReason);
+    if (ramReason && ram.total >= 32) addReview('RAM_NONSTANDARD');
+  } else if (!ram.unknown && ram.total >= 32 && (![32, 64].includes(ram.total) || ram.kits.some((k) => k.sticks === 4 || k.sticks === 1 || k.each === 8))) {
+    addReview('RAM_NONSTANDARD');
   }
 
   const price = ad.price ?? lot.price ?? null;
   if (!Number.isFinite(price)) return reject(false, 'NO_PRICE');
   const total = computeTotal(price, ad.shipping_info);
   if (!Number.isFinite(total) || total > cfg.priceHardMaxTotal) return reject(false, 'TOTAL_ABOVE_16000');
-  if (CHEAP_PLATFORM.test(text) && total > 8000) return reject(false, 'CHEAP_PLATFORM');
+  if (CHEAP_PLATFORM.test(text) && total > 8000) addReview('CHEAP_PLATFORM');
   const topTier = tier === 'AM5' && isTopTier(cpu, gpu);
   const gpuClass = gameGpuClass(gpuText, gpu);
   const cs2Beast = /\b\d{4}\s*X3D\b/i.test(cpu);
@@ -270,11 +339,23 @@ export function pcPostfilter(ad, lot, cfg) {
   if (tier === 'VALUE' && total > cfg.valueMaxTotal) return reject(false, 'VALUE_OVER_11000');
   const rtx308010gb = gpu.nvidia === 'RTX' && gpu.model === '3080' && !(gpu.suffix || '') && hasVramNear(gpuText, gpu, 10) && !hasVramNear(gpuText, gpu, 12);
   const am5HighBudget = tier === 'AM5' && !ram.unknown && ram.total >= 32 && ram.ddr5 && Boolean(ssd) && gpu.nvidia === 'RTX' && !rtx308010gb;
-  if (tier === 'AM5' && total > cfg.targetMaxTotal && !am5HighBudget) return reject(false, 'OVER_13000_NOT_TOP_TIER');
+  if (tier === 'AM5' && total > cfg.targetMaxTotal && !am5HighBudget) {
+    const strongAmd = gpu.amd && ['S', 'A'].includes(gpuClass) && !ram.unknown && [32, 64].includes(ram.total) && ram.ddr5 && Boolean(ssd);
+    if (!strongAmd) return reject(false, 'OVER_13000_NOT_TOP_TIER');
+    addReview('AM5_AMD_HIGH_BUDGET');
+  }
 
+  if (reviewReasons.length > 1) return reject(false, 'REVIEW_MULTIPLE_COMPROMISES', { reviewReasons });
+  if (reviewCpu && !['S', 'A'].includes(gpuClass)) return reject(false, 'CPU_REVIEW_REQUIRES_GPU_A_OR_S');
+  if (reviewReasons.some((reason) => ['CHEAP_PLATFORM', 'WEAK_PSU'].includes(reason))) {
+    const strongBase = ['S', 'A'].includes(gpuClass) && Boolean(am5Cpu || budgetCpu) && !ram.unknown && ram.total >= 32 && Boolean(ssd);
+    if (!strongBase) return reject(false, 'REVIEW_REQUIRES_STRONG_BASE');
+  }
+
+  const isReview = reviewReasons.length === 1;
   const memoryType = tier === 'AM5' ? ' DDR5' : /\bddr5\b/i.test(text) ? ' DDR5' : /\bddr4\b/i.test(text) ? ' DDR4' : '';
   const ramLabel = ram.unknown ? '[?]' : `${ram.total} GB${memoryType}${ram.kitText ? ` (${ram.kitText})` : ''}`;
-  return reject(true, 'PASS', {
+  return reject(true, isReview ? 'REVIEW' : 'PASS', {
     tier,
     specs: { CPU: cpu, GPU: gpu.name, RAM: ramLabel, SSD: ssd || '[?]' },
     total,
@@ -289,5 +370,9 @@ export function pcPostfilter(ad, lot, cfg) {
     ramCheck: ram.unknown,
     ssdCheck: !ssd,
     intel1314Check: Boolean(budgetCpu?.intel1314Check),
+    mode: isReview ? 'review' : 'main',
+    ideal: !isReview,
+    reviewReasons,
+    reviewWarning: isReview ? REVIEW_WARNINGS[reviewReasons[0]] : null,
   });
 }

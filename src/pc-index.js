@@ -67,7 +67,7 @@ async function runPcPipeline() {
   for (const lot of afterDedup) {
     const result = pcPrefilter(lot, pcConfig);
     increment(preCounters, result.reason);
-    if (result.pass) prePassed.push(lot);
+    if (result.pass) prePassed.push({ ...lot, titleReview: Boolean(result.titleReview) });
   }
   log(`PC этап 3: пре-фильтр пропустил ${prePassed.length}; причины: ${JSON.stringify(preCounters)}`);
   if (prePassed.length > pcConfig.cardsMax) log(`PC: лимит карточек ${pcConfig.cardsMax}, остальные останутся необработанными`);
@@ -103,6 +103,10 @@ async function runPcPipeline() {
           cs2Beast: post.cs2Beast,
           multitaskPro: post.multitaskPro,
           dreamBuild: post.dreamBuild,
+          review: post.mode === 'review',
+          ideal: post.ideal,
+          reviewReasons: post.reviewReasons,
+          reviewWarning: post.reviewWarning,
           priceSuspicious: post.priceSuspicious,
           upgradeRam: post.upgradeRam,
           topTier: post.topTier,
@@ -113,15 +117,17 @@ async function runPcPipeline() {
           specs: post.specs,
           ad,
         });
-        log(`  PC ${lot.finn_code}: OK [${post.tier}], итог ${post.total} kr${post.topTier && post.total > 13000 ? ', TOP_TIER' : ''}`);
+        log(`  PC ${lot.finn_code}: ${post.mode === 'review' ? `REVIEW [${post.reviewReasons.join(', ')}]` : `OK [${post.tier}]`}, итог ${post.total} kr${post.topTier && post.total > 13000 ? ', TOP_TIER' : ''}`);
       } catch (err) {
         log(`  PC ${lot.finn_code}: ОШИБКА — ${err.message} (карточка пропущена)`);
       }
     }
     const tierCounters = { AM5: 0, BEST_IN_BUDGET: 0, VALUE: 0 };
-    for (const candidate of candidates) increment(tierCounters, candidate.tier);
-    log(`PC тиры: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}, VALUE=${tierCounters.VALUE}`);
-    log(`PC этап 4: кандидатов ${candidates.length}; причины пост-фильтра: ${JSON.stringify(postCounters)}`);
+    for (const candidate of candidates.filter((item) => !item.review)) increment(tierCounters, candidate.tier);
+    const mainCount = candidates.filter((candidate) => !candidate.review).length;
+    const reviewCount = candidates.length - mainCount;
+    log(`PC тиры основных: AM5=${tierCounters.AM5}, BEST_IN_BUDGET=${tierCounters.BEST_IN_BUDGET}, VALUE=${tierCounters.VALUE}`);
+    log(`PC этап 4: кандидатов ${candidates.length} (основных ${mainCount}, на оценку ${reviewCount}); причины пост-фильтра: ${JSON.stringify(postCounters)}`);
 
     const oslo = osloDateTime();
     const digestDue = shouldSendDailyDigest({
@@ -176,7 +182,7 @@ async function runPcPipeline() {
       }
     }
   }
-  log(`PC итог: кандидатов ${candidates.length}, письмо отправлено — ${emailSent}`);
+  log(`PC итог: кандидатов ${candidates.length} (основных ${candidates.filter((candidate) => !candidate.review).length}, на оценку ${candidates.filter((candidate) => candidate.review).length}), письмо отправлено — ${emailSent}`);
 }
 
 runPcPipeline().catch((err) => {
