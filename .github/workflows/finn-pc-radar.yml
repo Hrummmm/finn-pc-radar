@@ -2,7 +2,7 @@ name: finn-pc-radar
 
 on:
   schedule:
-    - cron: '19,49 * * * *'
+    - cron: '3-58/5 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
