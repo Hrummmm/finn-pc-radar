@@ -67,6 +67,7 @@ async function runPcPipeline() {
   for (const lot of afterDedup) {
     const result = pcPrefilter(lot, pcConfig);
     increment(preCounters, result.reason);
+    log(`PC DIAG ${lot.status} ${lot.finn_code}: ${result.pass ? `PASS (${result.reason})` : result.reason}; ${lot.title}; ${lot.url}`);
     if (result.pass) prePassed.push({ ...lot, titleReview: Boolean(result.titleReview) });
   }
   log(`PC этап 3: пре-фильтр пропустил ${prePassed.length}; причины: ${JSON.stringify(preCounters)}`);

@@ -1,15 +1,16 @@
 import { computeTotal } from './pricing.js';
 
 const APPLE = /\bapple\b|\bimac\b|\bmac\s?(?:mini|studio|pro)\b|\bmacbook\b/i;
-const OFFICE = /thinkcentre|thinkstation|elitedesk|prodesk|optiplex|\bworkstation\b|arbeidsstasjon|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|\bxeon\b|\bquadro\b/i;
+const OFFICE = /thinkcentre|thinkstation|elitedesk|prodesk|optiplex|proliant|supermicro|superserver|\bworkstation\b|arbeidsstasjon|intel\s?nuc|\bnuc\b|gmktec|beelink|minisforum|\bxeon\b|\bquadro\b/i;
 const OEM = /\bhp\s*(?:omen|pavilion|victus)\b|\bomen\b|\bvictus\b|\bmsi\s*(?:mag\s*)?infinite\b|\bacer\s*(?:predator|nitro)\b|\bpredator\b|\blenovo\s*(?:legion|loq)\b|\blegion\b|\bloq\b|\bdell\b|\balienware\b|\bcepter\b|\bgreencom\b/i;
 const NOT_FOR_SALE = /[øo]nskes\s*kj[øo]pt|\bkj[øo]pes\b|\butleie\b|\bdefekt\w*\b|[øo]delag\w*|\breservedeler\b|\brepobjekt\b/i;
-const MISSING_COMPONENT = /(?:\b(?:uten|mangler|without|no)\s+(?:[\w/+&-]+\s+){0,3}?(?:ram|minne|memory|ssd|harddisk|hard\s*disk|lagring|storage|cpu|prosessor|processor|gpu|skjermkort|videokort|graphics\s*card)\b)|(?:(?:^|[^\p{L}\p{N}_])без\s+(?:[\w/+&-]+\s+){0,2}(?:озу|оперативной\s+памяти|ssd|накопителя|процессора|видеокарты)(?=$|[^\p{L}\p{N}_]))/iu;
+// Отсутствие признаём только в непосредственной noun phrase, не перескакивая через фразы и знаки препинания.
+const MISSING_COMPONENT = /(?:\b(?:uten|mangler|without|no)[ \t]+(?:\d+(?:[.,]\d+)?[ \t]*(?:gb|tb)[ \t]+)?(?:ram|minne|memory|ssd|harddisk|hard[ \t]*disk|lagring|storage|cpu|prosessor|processor|gpu|skjermkort|videokort|graphics[ \t]+card)\b)|(?:(?:^|[^\p{L}\p{N}_])без[ \t]+(?:\d+(?:[.,]\d+)?[ \t]*(?:gb|tb)[ \t]+)?(?:озу|оперативной[ \t]+памяти|ssd|накопителя|процессора|видеокарты)(?=$|[^\p{L}\p{N}_]))/iu;
 const GPU_NEGATIVE_CONTEXT = /\bbrukt\s+med\b|\bbrukt\b[^.!?\n]*\bkombinasjon\s+med\b|\btidligere\b|\buten\b|\bmangler\b|\bf[øo]lger\s+ikke\s+med\b|\bikke\s+inkludert\b|\bsolgt\s+separat\b|\boppgradert\s+fra\b|\bkan\s+bruke\b|\bst[øo]tter\b/i;
 const CHEAP_PLATFORM = /\b(?:a520m?|h610m?)\b/i;
 const WEAK_PSU = /\binter[-\s]?tech\s+argus\b|\bkolink\s+core\b|\baerocool\s+kcas\b|\bfsp\s+hexa\b|\bchieftec\s+smart\b/i;
 const PARTS = /skjermkort|graphics\s*card|videokort|\bgpu\b|\bmonitor\b|\bskjerm\b|\bkabinett\b|\bpc\s*case\b|\bhovedkort\b|\bmotherboard\b|\bprosessor\b|\bcpu\b|\bram\b|\bssd\b|\bstr[øo]mforsyning\b|\bpsu\b/i;
-const PC_WORD = /\bpc\b|datamaskin|stasjon[æa]r|station[æa]r|gaming\s*(?:pc|computer)|desktop\s*(?:pc|computer)|komplett/i;
+const PC_WORD = /\bpc\b|datamaskin|minibordmaskin|bordmaskin|stasjon[æa]r|station[æa]r|gaming\s*(?:pc|computer)|desktop\s*(?:pc|computer)|komplett/i;
 const INTEL = /\bintel\b|\bcore\s*i[3579][-\s]?\d|\b\d{4,5}\s*(?:k|kf|f)\b/i;
 const AM4 = /\bam4\b|\bryzen\s*(?:[3579]\s*)?[1-5]\d{3}[a-z0-9]*\b/i;
 const CPU_RE = /\bryzen\s*(?:[3579]\s*)?([789]\d{3}(?:\s*x3d|\s*x|\s*g|\s*f)?)\b/i;
@@ -166,16 +167,17 @@ function reviewGpuReason(text, gpu) {
   return null;
 }
 
-/** Для максимальных настроек и 1440p 8 GB видеопамяти недостаточно. */
+/** GPU_8GB означает только явные 8 GB; остальные отказы различают слабый GPU и малый VRAM. */
 function gpuRejection(text, gpu) {
   if (!gpu) return 'GPU_MISSING';
   if (gpu.arc) return 'GPU_UNSUPPORTED';
   if (gameGpuClass(text, gpu)) return null;
-  if (gpu.amd) return 'GPU_BELOW_12GB';
+  if (hasVramNear(text, gpu, 8)) return 'GPU_8GB';
+  if (gpu.amd) return 'GPU_VRAM_TOO_LOW';
   if (gpu.nvidia === 'RTX' && gpu.model === '3080' && !(gpu.suffix || '').toLowerCase().includes('ti')) {
     return hasVramNear(text, gpu, 10) ? null : 'GPU_VRAM_NOT_CONFIRMED_12GB';
   }
-  return 'GPU_8GB';
+  return 'GPU_TOO_WEAK';
 }
 
 function gpuContextText(text) {
